@@ -87,9 +87,200 @@
     }
   }
 
+  // FR-7 — JSON-style escape for a leaf string (convention 1.8(1)):
+  // " → \", \ → \\, \n \t \r \b \f by name, and any other control char
+  // U+0000–U+001F as \u00XX (lowercase hex, 4 digits). Explicit loop (not
+  // JSON.stringify) so the escape mapping is exactly the convention.
+  // Optional stopAfter bounds the ESCAPED output length (early exit — the
+  // original is never escaped past what the caller displays).
+  function escapeLeafString(value, stopAfter) {
+    let escaped = '';
+    const stop = stopAfter === undefined ? Infinity : stopAfter;
+    for (let i = 0; i < value.length && escaped.length < stop; i += 1) {
+      const code = value.charCodeAt(i);
+      let out;
+      switch (code) {
+        case 34: /* '"'  */ out = '\\"'; break;
+        case 92: /* '\\' */ out = '\\\\'; break;
+        case 8:  /* '\b' */ out = '\\b'; break;
+        case 9:  /* '\t' */ out = '\\t'; break;
+        case 10: /* '\n' */ out = '\\n'; break;
+        case 12: /* '\f' */ out = '\\f'; break;
+        case 13: /* '\r' */ out = '\\r'; break;
+        default:
+          out = code < 32 ? '\\u' + code.toString(16).padStart(4, '0') : value[i];
+      }
+      if (escaped.length + out.length > stop) out = out.slice(0, stop - escaped.length);
+      escaped += out;
+    }
+    return escaped;
+  }
+
+  // FR-7 — display form of a leaf value. Strings are quoted and
+  // JSON-style escaped; a string whose ORIGINAL length exceeds 200 chars
+  // truncates to '"' + first 200 escaped chars + ' … (N chars)"' (N =
+  // original length) and carries full = the original string. The truncated
+  // branch escapes lazily up to 200 escaped chars (O(200), not O(original
+  // length)). `full` is present iff truncated === true.
+  // number/boolean/null → String(value), never truncated. Pure and strictly
+  // read-only over its input.
+  function formatLeaf(value) {
+    if (typeof value === 'string') {
+      if (value.length > 200) {
+        const escaped = escapeLeafString(value, 200);
+        return {
+          text: `"${escaped} … (${value.length} chars)"`,
+          truncated: true,
+          full: value,
+        };
+      }
+      return { text: `"${escapeLeafString(value)}"`, truncated: false };
+    }
+    return { text: String(value), truncated: false };
+  }
+
+  // FR-4 — one-line summary of a node (SPECS.md §3): object → "{…} N"
+  // (N = own key count) · array → "[…] N" (N = item count) · leaf →
+  // formatLeaf(value).text. The ellipsis is U+2026 (a single character, not
+  // three ASCII dots). Pure and strictly read-only over its input.
+  function nodeSummary(value) {
+    if (Array.isArray(value)) {
+      return `[…] ${value.length}`;
+    }
+    if (value !== null && typeof value === 'object') {
+      return `{…} ${Object.keys(value).length}`;
+    }
+    return formatLeaf(value).text;
+  }
+
+  // FR-11 — display/copy form of a typed segment path (SPECS.md §3): '' for
+  // the root · a string key is bare iff /^[A-Za-z_$][A-Za-z0-9_$]*$/,
+  // otherwise it is JSON-quoted inside [brackets] (first segment included,
+  // e.g. ['0'] → '["0"]') · a numeric segment is [i] · bare keys join with
+  // "." except the first. Example: ['a','b',3,'x y','c'] → 'a.b[3]["x y"].c'.
+  // Pure and strictly read-only over its input.
+  function pathToString(segments) {
+    let out = '';
+    for (let i = 0; i < segments.length; i += 1) {
+      const segment = segments[i];
+      if (typeof segment === 'number') {
+        out += `[${segment}]`;
+      } else if (/^[A-Za-z_$][A-Za-z0-9_$]*$/.test(segment)) {
+        out += i === 0 ? segment : `.${segment}`;
+      } else {
+        out += `[${JSON.stringify(segment)}]`;
+      }
+    }
+    return out;
+  }
+
+  // FR-11 — resolve a typed segment path to the value it addresses
+  // (SPECS.md §3): valueAt(root, segments) → { found: true, value } |
+  // { found: false } (no value key when not found; an empty path is the
+  // root itself). Iterative walk — one explicit loop over the segments, no
+  // recursion, so untrusted depth can never overflow the call stack.
+  // Array: the segment must be an integer index with 0 ≤ index < length
+  // (-0 reads as 0). Plain object: the segment must be a STRING own key
+  // (a numeric segment is never a valid object key). A leaf with remaining
+  // segments → not found. Strictly read-only over root: only index/property
+  // reads — never a property copy by bracket assignment.
+  function valueAt(root, segments) {
+    let current = root;
+    for (let i = 0; i < segments.length; i += 1) {
+      const segment = segments[i];
+      if (Array.isArray(current)) {
+        if (!Number.isInteger(segment) || segment < 0 || segment >= current.length) {
+          return { found: false };
+        }
+      } else if (current !== null && typeof current === 'object') {
+        if (typeof segment !== 'string' || !Object.hasOwn(current, segment)) {
+          return { found: false };
+        }
+      } else {
+        return { found: false };
+      }
+      current = current[segment];
+    }
+    return { found: true, value: current };
+  }
+
+  // FR-9 — case-insensitive substring search over keys and leaf values
+  // (SPECS.md §3): findMatches(value, query) → Array<Array<string | number>>.
+  // Depth-first, pre-order; objects enumerate in JS own-property order
+  // (integer-like keys ascending first, then string keys in insertion order),
+  // arrays in index order. A node's path is pushed AT MOST ONCE even when
+  // both its key and a leaf value match; containers never match on "value"
+  // (string leaves match their raw text, other leaves String(value)); the
+  // root matches only as a scalar leaf, with path [].
+  // Depth convention: root = depth 1. The traversal is iterative (explicit
+  // stack — untrusted depth must never overflow the call stack) and never
+  // descends past depth 200: nodes at depths 1..200 are examined, children
+  // of a depth-200 container are never visited.
+  // Result contract (convention 1.8(2)): the returned array always carries a
+  // NON-ENUMERABLE own property `capped` — true iff the cap truncated the
+  // search, i.e. a visited depth-200 node was a container with at least one
+  // child. Non-enumerable so plain-array deepStrictEqual comparisons still
+  // pass; the UI (C4+) reads result.capped for the one-time notice.
+  // Empty query → [] without any traversal. Strictly read-only over value
+  // (path arrays hold keys/indexes, never value copies); never throws on
+  // contract inputs.
+  function findMatches(value, query) {
+    const needle = String(query).toLowerCase();
+    const matches = [];
+    let capped = false;
+    if (needle !== '') {
+      const maxDepth = 200; // root = depth 1
+      const stack = [{ node: value, key: null, path: [], depth: 1 }];
+      while (stack.length > 0) {
+        const { node, key, path, depth } = stack.pop();
+        // "Keys" are OBJECT keys (string); array frames carry a numeric
+        // index, which is a path segment, not searchable key text.
+        let matched = typeof key === 'string' && key.toLowerCase().includes(needle);
+        if (!matched) {
+          // Leaves: string / number / boolean / null. String(node) is the
+          // raw text for string leaves and String(value) for the rest.
+          const isLeaf = node === null
+            || typeof node === 'string'
+            || typeof node === 'number'
+            || typeof node === 'boolean';
+          if (isLeaf) matched = String(node).toLowerCase().includes(needle);
+        }
+        if (matched) matches.push(path);
+        if (depth === maxDepth) {
+          // Nothing deeper is examined; report the truncation only when a
+          // depth-200 container had children that could not be visited.
+          const hasChild = Array.isArray(node)
+            ? node.length > 0
+            : node !== null && typeof node === 'object' && Object.keys(node).length > 0;
+          if (hasChild) capped = true;
+          continue;
+        }
+        // Push children in REVERSE enumeration order so the first child is
+        // popped (and visited) first — pre-order is preserved.
+        if (Array.isArray(node)) {
+          for (let i = node.length - 1; i >= 0; i -= 1) {
+            stack.push({ node: node[i], key: i, path: path.concat(i), depth: depth + 1 });
+          }
+        } else if (node !== null && typeof node === 'object') {
+          const keys = Object.keys(node);
+          for (let i = keys.length - 1; i >= 0; i -= 1) {
+            stack.push({ node: node[keys[i]], key: keys[i], path: path.concat(keys[i]), depth: depth + 1 });
+          }
+        }
+      }
+    }
+    Object.defineProperty(matches, 'capped', { value: capped, enumerable: false });
+    return matches;
+  }
+
   return {
     isJsonContentType,
     parseErrorPosition,
     parseSafe,
+    nodeSummary,
+    formatLeaf,
+    pathToString,
+    valueAt,
+    findMatches,
   };
 }));
