@@ -1,0 +1,421 @@
+# SPECS.md
+
+## 0. Status
+
+| | |
+|---|---|
+| Version | 0.2 |
+| Date | 2025-08-22 |
+| State | Validated: owner review + R4 dual review (general + security-reviewer, 2025-08-22); all 32 findings dispositioned (accepted, none rejected) |
+| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. |
+
+## 1. Product
+
+**EVChan JSON Viewer** is a Safari WebExtension. When a page's response is
+JSON, it replaces Safari's flat colored text with an interactive tree:
+collapsible nodes, syntax highlighting, search, and copy actions.
+
+> As a developer, when I open an API URL in Safari, I want to collapse and
+> search the response, so I can find the value I need without scrolling a
+> wall of text.
+
+Constraints: content-script only — no background script, no network access,
+no permissions, no build step, no dependencies. Safari only.
+
+## 2. Functional requirements
+
+Each FR: behavior + edge cases + acceptance. Test titles reference the FR
+number (1:1 traceability).
+
+### FR-1 · Activation (content-type detection)
+
+The content script runs on all `http/https` pages but activates **only** when
+`document.contentType` is a JSON media type:
+
+- Match, case-insensitive, parameters ignored: `application/json` **or** any
+  `*+json` (e.g. `application/hal+json`, `application/problem+json`).
+- Predicate is a pure core function: `isJsonContentType(contentType) → boolean`.
+- Any other page: the script exits immediately — zero DOM, zero globals, zero
+  console noise. `text/plain` or HTML pages containing JSON-looking text do
+  **not** activate (heuristic detection is a non-goal, §7).
+
+**Accepts:** `application/json` ✓ · `APPLICATION/JSON; charset=utf-8` ✓ ·
+`application/problem+json` ✓ · `text/html` ✗ · `text/plain` ✗ ·
+`application/xml` ✗ · empty string ✗
+
+### FR-2 · Extraction
+
+Source text = `document.body.textContent`. Safari renders JSON bodies as
+(syntax-highlighted) text, so `textContent` yields the raw JSON.
+
+- Empty/whitespace-only body → parse error with message `"Empty response"`.
+- Extraction happens exactly once, at activation; this raw text is the single
+  source for parse, render, copy, and search.
+- Safari's span structure is an implementation detail; FR-2 depends only on
+  `textContent`.
+
+**Accepts:** a page served as `{"a":1}` (with Safari highlight spans)
+extracts to text that parses to `{a:1}`.
+
+### FR-3 · Defensive parsing (`parseSafe`)
+
+All parsing goes through one core entry point with a strict result contract:
+
+```
+parseSafe(text) → { ok: true, value }
+               | { ok: false, error: { message, position: { line, column } | null } }
+```
+
+- **Prototype-pollution guard:** `__proto__` is never an own key in any parsed
+  object. Implementation: `JSON.parse`, then a depth-first pass that
+  `delete`s any own `__proto__` key (a reviver cannot delete keys).
+- **All six root types render** (object, array, string, number, boolean, null).
+- **Duplicate keys:** last one wins (native `JSON.parse` semantics).
+- **`position` is best-effort, required when available:** 1-based
+  `{ line, column }` computed by `parseErrorPosition(text, message)` (§3) —
+  it parses the offset from the engine's error string when the engine
+  provides one; `position: null` only when it does not. `message` is always
+  present.
+
+**Accepts:** valid inputs for all six root types → `ok`; truncated JSON,
+trailing comma, `NaN`, single-quoted strings → `ok:false` with non-empty
+`message`; `parseSafe('{"__proto__":{"polluted":true}}')` → `ok:true`,
+`Object.hasOwn(value, "__proto__") === false`,
+`Object.getOwnPropertyNames(value).length === 0`, and
+`({}).polluted === undefined`; the nested case `{"a":{"__proto__":{...}}}`
+is cleaned at depth 2 as well.
+
+### FR-4 · Tree rendering
+
+On successful parse: the tree is built in a detached container, and the
+original body (never removed — FR-6) is set to `display:none` **only after**
+`#jv-root` is successfully attached.
+
+- Depth: root = depth 1; by default rows are rendered **through depth 3**
+  (depth-3 nodes present but collapsed).
+- Every object/array node row: toggle button, key (except root), summary
+  `{…} N` (object, N = key count) or `[…] N` (array, N = item count).
+- Leaf rows: key + formatted value (FR-7). The root row has no key.
+- **Lazy rendering:** children of a collapsed node are absent from the DOM;
+  expanding renders them (subject to the FR-8 cap).
+- **Child order:** objects enumerate in JS own-property order (integer-like
+  keys ascending first, then string keys in insertion order); arrays in index
+  order. This order defines rendering and match order.
+- **Empty containers:** `{}`/`[]` render an empty `.jv-children`.
+- All six root types render; a scalar root shows a single leaf row.
+- The whole content-script entry is wrapped in try/catch. On any error the
+  catch block, in order: removes any partially attached extension UI,
+  restores the original body's visibility, logs one `console.error`
+  (static prefix + `error.message` only — never raw response text, parsed
+  values, or stack traces), and exits. The page is never left with a hidden
+  body and no viewer UI.
+- Every user-gesture and debounce handler is wrapped the same way: a thrown
+  error reverts (or completes) the in-progress DOM mutation, logs at most one
+  `console.error`, and never leaves the toolbar unresponsive.
+
+**Accepts:** manual — object/array/scalar pages render with the correct
+default expansion; collapsing removes children from the DOM. Unit —
+`nodeSummary`, `formatLeaf` (§3).
+
+### FR-5 · Toolbar
+
+Sticky top bar, branded "EVChan JSON Viewer". Controls, left to right: search box
++ count + `↑`/`↓` (FR-9) · depth select `1|2|3` (default 3) · *Expand all* ·
+*Collapse all* · *Copy JSON* · *Show raw* ↔ *Show tree* (FR-6).
+
+- **Expand all:** every node expanded (subject to the FR-8 cap).
+- **Collapse all:** root row visible, everything else collapsed.
+- **Depth N:** nodes at depth ≤ N expanded, deeper collapsed.
+- **Copy JSON:** copies the FR-2 raw text.
+- **Error state:** all controls except *Show raw*/*Show tree* are disabled.
+
+**Accepts:** manual (Safari) — each control works; the tree re-renders
+consistently after each.
+
+### FR-6 · Show raw
+
+- *Show raw*: the tree body is hidden, the original (Safari) body is
+  un-hidden; the toolbar stays and the button reads *Show tree*.
+- No re-parse: the parsed value is cached in the content script.
+- *Show tree*: the tree is re-rendered from the cached value with the default
+  state (depth 3, no search active).
+
+**Accepts:** manual — the raw view shows the original content exactly;
+toggling back and forth works without reload.
+
+### FR-7 · Leaf display
+
+- Strings render quoted, in the string color. Control characters
+  (U+0000–U+001F) are escaped (`\n`, `\t`, …) so a value never breaks the
+  row layout.
+- Strings **> 200 chars** truncate to exactly
+  `"` + first 200 escaped chars + ` … (N chars)"` (N = full length, plain
+  integer); clicking the value expands it in place (click again to collapse).
+- Numbers, booleans, null render as `String(value)`, each in a distinct color.
+- Pure: `formatLeaf(value) → { text, truncated, full }` (§3).
+
+**Accepts:** unit — 200 chars → not truncated; 201 → truncated with correct
+suffix; boolean/null/number forms exact.
+
+### FR-8 · Large payloads
+
+- A node renders at most **500 child rows**; the remainder sits behind a
+  *Show more (N more)* row that appends the next 500 on click (N = plain
+  integer, no grouping).
+- **Render budget:** a single render operation (initial render, expand,
+  *Expand all*, *Show more*) appends at most **20,000 rows** total; when the
+  budget is exhausted, remaining children stay collapsed and their parent
+  shows *Show more (N more)* regardless of expansion state.
+
+**Accepts:** unit — cap arithmetic (100k items → 500 rows +
+"Show more (99500 more)"); nested-wide 500×500 tree → initial render stops
+at the 20,000-row budget and the page stays responsive. Manual — a
+100k-item array page stays responsive.
+
+### FR-9 · Search
+
+- Toolbar search box; debounced 200 ms after input stops.
+- Case-insensitive substring match over **keys** and **leaf values**
+  (string leaves match their unquoted text; other leaves match
+  `String(value)`); case-insensitivity = `toLowerCase` on both sides (full
+  Unicode case folding is out of scope).
+- Results: count shows `k of N`; after each search the first match is active
+  (`1 of N`, 1-based); the count is empty when the query is empty. Ancestors
+  of every renderable match are expanded (**additive** — search never
+  collapses); rows get `.jv-match`; the active match is scrolled into view.
+- `↑`/`↓` (and Enter / Shift+Enter) cycle the active match, wrapping around.
+- **Cap:** only matches whose ancestors can be expanded within the FR-8
+  budget are expanded/highlighted/navigable — the first 500 *renderable*
+  matches in document order; all remaining matches are counted but not
+  rendered.
+- **Navigation vs. budget:** if the active match's row is not in the DOM,
+  append *Show more* batches along its ancestor chain (within the FR-8
+  budget) until it exists; if the budget is exhausted, skip to the next match
+  whose row is in the DOM.
+- Changing the depth select clears the search.
+- Clearing the query (empty input or Esc) removes highlight/active state;
+  expansion is not reverted.
+- Pure: `findMatches(value, query) → path[]` (§3).
+
+**Accepts:** unit — key hit, value hit, case-insensitivity, array-index
+paths, stable document order, empty query → `[]`. Manual — search on a large
+page: count correct, navigation wraps.
+
+### FR-10 · Error display
+
+On `ok:false`, the tree is replaced by an error card: title "Not valid
+JSON", `error.message`, `line L, column C` (1-based) when position is
+non-null, and a *View raw* button (FR-6). `"Empty response"` (FR-2) uses the
+same card.
+
+**Accepts:** manual — an invalid-JSON page shows the card; *View raw*
+restores the native view. Unit — rendering an `error.message` containing
+`'><img src=x onerror=alert(1)>` creates no element and no handler.
+
+### FR-11 · Per-node actions
+
+Row hover shows actions: **Copy value**, and **Copy path** on every row
+except the root (root shows only *Copy value*).
+
+- **Copy value:** string leaf → unquoted text; other leaves →
+  `String(value)`; object/array → compact `JSON.stringify`.
+- **Copy path:** `pathToString(segments)` — a key is bare when it matches
+  `/^[A-Za-z_$][A-Za-z0-9_$]*$/`, otherwise JSON-quoted; array indices as
+  `[i]`. Example: `a.b[3]["x y"].c`.
+- **Copy value** on object/array: if `JSON.stringify` throws (nesting beyond
+  engine limits), show a brief inline "value too deep to copy" state and
+  copy nothing; the handler must not throw.
+- Clipboard: `navigator.clipboard.writeText` on click (user gesture). Where
+  `navigator.clipboard` is unavailable (non-secure context, e.g. plain
+  `http://`) or the write rejects, the action shows a brief inline
+  "clipboard unavailable" state and does not throw. No fallback in v1 (§7).
+
+**Accepts:** unit — `pathToString`: `[] → ""`; single key; `a.b`; `a[3]`;
+`a["x y"]`; the example `a.b[3]["x y"].c`. Manual — clipboard contents correct
+in Safari (https page); inline "clipboard unavailable" on an http page.
+
+## 3. Core API (exact)
+
+Single UMD module `extension/json-view-core.js`: `module.exports` in Node;
+in the content-script (isolated) world it attaches as `window.JSONView` —
+not visible to the host page (AGENTS.md: leak no globals). DOM-free; every
+function pure.
+
+Invariants: all traversals (`valueAt`, `findMatches`, `nodeSummary`) are
+strictly read-only; the core must never copy a parsed value's properties
+into another object by bracket assignment.
+
+```js
+JSONView.isJsonContentType(ct) → boolean
+  // case-insensitive; parameters after ';' ignored
+  // true iff the media type is "application/json" or the subtype ends "+json"
+
+JSONView.parseErrorPosition(text, message) → { line: number, column: number } | null
+  // 1-based. Try in order:
+  // 1. /line (\d+) column (\d+)/ in message → use as-is
+  // 2. /at position (\d+)/i in message → char offset; line = 1 + newlines
+  //    in text before the offset; column = offset - index of that newline
+  //    (1-based)
+  // 3. otherwise → null
+  // Tests use fixed synthetic messages, never the host engine's format.
+
+JSONView.parseSafe(text) →
+  { ok: true, value } |
+  { ok: false, error: { message: string, position: { line, column } | null } }
+  // JSON.parse + depth-first delete of own "__proto__" keys;
+  // position = parseErrorPosition(text, error.message);
+  // ""/whitespace-only text → error "Empty response"
+
+JSONView.nodeSummary(value) → string
+  // object → "{…} N" (key count) · array → "[…] N" (item count)
+  // leaf → formatLeaf(value).text
+
+JSONView.formatLeaf(value) → { text: string, truncated: boolean, full?: string }
+  // string → quoted; control chars U+0000–U+001F escaped (\n, \t, …)
+  // > 200 chars → '"' + first 200 escaped chars + ' … (N chars)"'
+  // full = original, present iff truncated === true
+  // number/boolean/null → String(value), truncated: false
+
+JSONView.pathToString(segments) → string
+  // "" · "a" · "a.b" · "a[3]" · 'a["x y"]'
+  // key bare iff /^[A-Za-z_$][A-Za-z0-9_$]*$/, else JSON-quoted
+
+JSONView.valueAt(root, segments) → { found: boolean, value?: unknown }
+
+JSONView.findMatches(value, query) → Array<Array<string | number>>
+  // case-insensitive substring over keys and leaf values
+  // string leaves match unquoted text; others match String(value)
+  // depth-first; objects in JS own-property order (integer-like keys
+  // ascending first), arrays in index order; empty query → []
+  // terminates on arbitrarily nested input: iterative, or capped at
+  // effective depth 200 (deeper content unmatched, one-time notice in the
+  // search count row)
+```
+
+## 4. Manifest & packaging
+
+`extension/manifest.json` (verbatim):
+
+```json
+{
+  "manifest_version": 2,
+  "name": "EVChan JSON Viewer",
+  "version": "0.1.0",
+  "description": "Renders JSON pages as an interactive, collapsible, searchable tree.",
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "all_frames": false,
+      "js": ["json-view-core.js", "content.js"],
+      "css": ["content.css"],
+      "run_at": "document_idle"
+    }
+  ]
+}
+```
+
+- No `permissions`, no `background`, no host permissions. `all_frames:
+  false` — top frame only in v1.
+- Files: `manifest.json`, `json-view-core.js`, `content.js`, `content.css`.
+  `js` order matters: core first.
+- Dev load: Safari → Settings → Advanced → enable "Allow unsigned
+  extensions" → Settings → Extensions → load the `extension/` folder.
+
+## 5. DOM & UX contract
+
+```
+#jv-root[data-state=tree|error|raw]
+└─ header.jv-toolbar
+   ├─ span.jv-brand                      "EVChan JSON Viewer"
+   ├─ input.jv-search[type=search]
+   ├─ span.jv-search-count
+   ├─ button.jv-search-prev   button.jv-search-next
+   ├─ select.jv-depth                         1 | 2 | 3 (default 3)
+   ├─ button.jv-expand-all   button.jv-collapse-all
+   ├─ button.jv-copy                          "Copy JSON"
+   └─ button.jv-toggle-view                   "Show raw" | "Show tree"
+└─ main.jv-body
+   └─ div.jv-node[data-path][data-type][data-collapsed]     (nested)
+      ├─ div.jv-row
+      │  ├─ button.jv-toggle                  object/array only
+      │  ├─ span.jv-key                       hidden at root
+      │  ├─ span.jv-summary                   object/array only
+      │  ├─ span.jv-value                     leaf; .jv-truncated when cut
+      │  └─ span.jv-actions                   hover: .jv-copy-value, .jv-copy-path
+      └─ div.jv-children                      absent while collapsed
+         ├─ … nested .jv-node …
+         └─ button.jv-show-more               "Show more (N more)"
+Error state (data-state=error): main.jv-body > .jv-error-card
+  (.jv-error-message, .jv-error-position, button.jv-view-raw)
+```
+
+Rules:
+
+- `#jv-root` is appended as a child of `document.documentElement`, outside
+  the original body — hiding the body must never hide the extension UI.
+- `data-path` = `pathToString(segments)` (root = `""`); **display-only** —
+  the script retains the typed segment array (and value) per node element
+  (e.g. a WeakMap) for copy actions. `data-type` ∈
+  `object|array|string|number|boolean|null`; `data-collapsed` = `true|false`.
+- The original body is preserved and hidden (`display:none`) in
+  `tree`/`error` states; `raw` state un-hides it and hides `.jv-body`.
+- Search classes on `.jv-row`: `.jv-match`, `.jv-match-active`.
+- All JSON-derived or engine-derived text — keys, values, summaries, paths,
+  `error.message`, line/column, match count, *Show more* labels — is set only
+  via `textContent` or `setAttribute`. Forbidden anywhere in the extension:
+  `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`,
+  `DOMParser`, `template.innerHTML`, and CSS `content`/`attr()` carrying
+  JSON-derived values.
+- All extension CSS is scoped under `#jv-root` — nothing leaks into the host
+  page; host-page CSS is expected to be fought with scoped, high-specificity
+  selectors where needed.
+- Intent-level styling: monospace font; 16 px indent per level; toggle caret
+  rotates when expanded; colors via CSS custom properties
+  `--jv-key/--jv-string/--jv-number/--jv-boolean/--jv-null/--jv-bg/--jv-fg/--jv-match`
+  with `prefers-color-scheme: dark` variants (values advisory).
+
+## 6. Test strategy
+
+**Unit** — `tests/*.test.js`, run with `node --test tests/`; test titles start
+with `[FR-n]`. Core is imported through its UMD footer. Coverage floor:
+
+- every §3 function: happy path + edge cases from its FR
+- FR-1: the full accepts table
+- FR-3: the six root types, the invalid cases, the `__proto__` cases
+  (top-level + nested), `parseErrorPosition` against fixed synthetic
+  messages (both regex forms + null case)
+- FR-7: the 200/201 boundary (exact truncated string), control-char escape
+- FR-8: cap arithmetic, the 20,000-row budget on a nested-wide tree
+- FR-9: order (incl. integer-like keys), case, array indices, empty query,
+  500-renderable-match cap vs full count
+- FR-11: `pathToString` cases
+
+**Manual** (Safari, unsigned load) — checklist. Fixtures: `tests/manual/`
+(`object.json`, `array-100k.json`, `invalid.json`, `scalar-*.json`,
+`wide-nested.json`, `hal.json`), served by a static server that honors
+Content-Type (`*+json` needs an explicit header).
+
+1. `application/json` object page → tree, rows through depth 3 (FR-1/4)
+2. `*+json` page activates; HTML page with JSON-looking text is untouched (FR-1)
+3. 100k-item array and nested-wide `wide-nested.json` → responsive,
+   *Show more* works, budget honored (FR-8)
+4. Search: key hit, value hit, count, `↑`/`↓` wrap (FR-9)
+5. Invalid JSON → error card → *View raw* (FR-10/6)
+6. *Copy JSON* / *Copy value* / *Copy path* → correct clipboard (FR-5/11)
+7. Dark and light mode both legible (intent)
+
+## 7. Non-goals (v2)
+
+- Heuristic JSON detection (non-JSON content types)
+- Toolbar button + keyboard shortcut (needs a background script)
+- Minify / raw-reformat output
+- Search operators, regex, case toggle
+- i18n
+- BigInt-safe number handling
+- Clipboard fallback for insecure contexts
+- Settings UI / state persistence across navigations
+- Safari App Store submission (v1 is unsigned dev load only)
+
+## 8. Open questions
+
+- **Icon:** not designed yet; decide before any distribution.
