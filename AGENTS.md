@@ -41,7 +41,9 @@ conflict to the human.
 3. **REFACTOR** — clean up with tests green.
 
 No production code without a prior failing test. No "tests later."
-Runner: `node --test tests/`.
+Runner: `node --test tests/*.test.js` — use the shell-expanded file list,
+not the bare-directory form: Node v26.7.0 rejects `node --test tests/`
+(`Cannot find module '…/tests'` before running any test).
 
 ### R4 — Dual review gate
 
@@ -65,7 +67,7 @@ Record both reviews (findings + disposition) in the commit/PR body.
 
 ```
 extension/   manifest.json (MV2-style), content script, UMD core, CSS
-tests/       *.test.js — run with `node --test tests/`
+tests/       *.test.js — run with `node --test tests/*.test.js`
 AGENTS.md    this file
 SPECS.md     single source of truth for what we build
 README.md    human-facing docs (setup, manual Safari testing)
@@ -87,7 +89,7 @@ README.md    human-facing docs (setup, manual Safari testing)
 
 ## 6. Definition of done
 
-- Tests green: `node --test tests/`.
+- Tests green: `node --test tests/*.test.js`.
 - Dual review per R4 complete and recorded.
 - Manual Safari check done — or explicitly flagged "pending manual check".
 - `SPECS.md` updated if behavior changed.

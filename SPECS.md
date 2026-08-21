@@ -4,10 +4,10 @@
 
 | | |
 |---|---|
-| Version | 0.2 |
-| Date | 2025-08-22 |
+| Version | 0.3 |
+| Date | 2026-08-22 |
 | State | Validated: owner review + R4 dual review (general + security-reviewer, 2025-08-22); all 32 findings dispositioned (accepted, none rejected) |
-| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. |
+| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. |
 
 ## 1. Product
 
@@ -376,8 +376,9 @@ Rules:
 
 ## 6. Test strategy
 
-**Unit** — `tests/*.test.js`, run with `node --test tests/`; test titles start
-with `[FR-n]`. Core is imported through its UMD footer. Coverage floor:
+**Unit** — `tests/*.test.js`, run with `node --test tests/*.test.js`
+(shell-expanded file list — Node v26.7.0 rejects the bare-directory form,
+see §0); test titles start with `[FR-n]`. Core is imported through its UMD footer. Coverage floor:
 
 - every §3 function: happy path + edge cases from its FR
 - FR-1: the full accepts table
