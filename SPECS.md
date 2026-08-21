@@ -4,10 +4,10 @@
 
 | | |
 |---|---|
-| Version | 0.3 |
+| Version | 0.5 |
 | Date | 2026-08-22 |
 | State | Validated: owner review + R4 dual review (general + security-reviewer, 2025-08-22); all 32 findings dispositioned (accepted, none rejected) |
-| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. |
+| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). |
 
 ## 1. Product
 
@@ -125,7 +125,8 @@ Sticky top bar, branded "EVChan JSON Viewer". Controls, left to right: search bo
 
 - **Expand all:** every node expanded (subject to the FR-8 cap).
 - **Collapse all:** root row visible, everything else collapsed.
-- **Depth N:** nodes at depth ≤ N expanded, deeper collapsed.
+- **Depth N:** nodes at depth < N expanded, deeper collapsed — i.e. rows
+  through depth N, with depth-N nodes present but collapsed.
 - **Copy JSON:** copies the FR-2 raw text.
 - **Error state:** all controls except *Show raw*/*Show tree* are disabled.
 
@@ -290,6 +291,43 @@ JSONView.findMatches(value, query) → Array<Array<string | number>>
   // terminates on arbitrarily nested input: iterative, or capped at
   // effective depth 200 (deeper content unmatched, one-time notice in the
   // search count row)
+
+JSONView.planRender(value, state) → { rows: Row[], exhausted: boolean }
+  // Pure, iterative, strictly read-only over value.
+  // state = {
+  //   expanded: (path, depth) → boolean,     // which containers render children
+  //   renderedCount: Map<string, number>,    // rows already rendered per
+  //                                           // container path (default 0)
+  //   budget: number,                        // rows this op may append
+  //                                           // (default 20000)
+  //   cap: number                            // max children per container
+  //                                           // per op (default 500)
+  // }
+  // Row = { path: string, segments: (string|number)[], type,
+  //         key: string|null,                // null at root
+  //         leaf: {text, truncated, full?}|null,
+  //         summary: string|null,            // containers only
+  //         childCount: number|null,         // containers only
+  //         collapsed: boolean,              // children absent from rows
+  //         showMore: number|null }
+  // Rules:
+  // - rows in pre-order document order (FR-4 child order); the root row
+  //   is always present and counts against the budget
+  // - an expanded container c renders children
+  //   [renderedCount(c), renderedCount(c)+cap), clipped by the remaining
+  //   budget
+  // - a container's collapsed = its children are absent from rows
+  // - showMore = (total children − rows rendered so far), set when > 0 AND
+  //   (some of its children were rendered in this op OR the budget was
+  //   exhausted at or before this container); null otherwise
+  // - when the budget is exhausted, all remaining containers stay collapsed
+  //   and showMore is set, regardless of state.expanded (exhausted: true)
+  // - rows are emitted at depths 1..200 only (root = depth 1); children of
+  //   a depth-200 container are never emitted; the result always carries a
+  //   NON-ENUMERABLE own boolean property `depthCapped` — true iff that cap
+  //   truncated the plan (a depth-200 container with at least one child was
+  //   visited) — for the UI's one-time notice (same convention as
+  //   findMatches' `capped`)
 ```
 
 ## 4. Manifest & packaging
@@ -346,7 +384,8 @@ JSONView.findMatches(value, query) → Array<Array<string | number>>
          ├─ … nested .jv-node …
          └─ button.jv-show-more               "Show more (N more)"
 Error state (data-state=error): main.jv-body > .jv-error-card
-  (.jv-error-message, .jv-error-position, button.jv-view-raw)
+  (.jv-error-title, .jv-error-message, .jv-error-position,
+  button.jv-view-raw); title text "Not valid JSON"
 ```
 
 Rules:

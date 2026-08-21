@@ -273,6 +273,168 @@
     return matches;
   }
 
+  // FR-8 — the six DOM-layer type strings (SPECS.md §3), derived with
+  // the same discriminators nodeSummary and formatLeaf use: arrays
+  // first, then null, then plain objects, then the primitive's own
+  // typeof. Pure and strictly read-only over its input.
+  function nodeType(value) {
+    if (Array.isArray(value)) return 'array';
+    if (value === null) return 'null';
+    if (typeof value === 'object') return 'object';
+    return typeof value; // 'string' | 'number' | 'boolean'
+  }
+
+  // FR-8 — one row of a planRender result (the Row contract in
+  // SPECS.md §3), built field by field — parsed values are never
+  // spread or copied into a row. `key` is the frame's typed segment
+  // (array index, object key, null at the root); rows carry it as a
+  // string per the contract. Containers carry summary/childCount;
+  // leaves carry `leaf`. `collapsed`/`showMore` start false/null and
+  // are finalized by the pass in planRender once this op's child rows
+  // are accounted for. Pure and strictly read-only over its inputs.
+  function rowFor(segments, key, node, isContainer, childCount) {
+    return {
+      path: pathToString(segments),
+      segments,
+      type: nodeType(node),
+      key: key === null ? null : String(key),
+      leaf: isContainer ? null : formatLeaf(node),
+      summary: isContainer ? nodeSummary(node) : null,
+      childCount,
+      collapsed: false, // containers: finalized by the pass in planRender
+      showMore: null,   // containers: finalized by the pass in planRender
+    };
+  }
+
+  // FR-8 — planRender (SPECS.md §3, spec delta 3a): pure, iterative,
+  // strictly read-only pre-order row plan for the FR-8 cap and the
+  // 20,000-row budget. Every emitted row — root, container, leaf —
+  // consumes one budget unit; an expanded container c emits the child
+  // window [renderedCount(c), renderedCount(c) + cap) clipped by the
+  // budget remaining after c's own row. A container's `collapsed` is
+  // true iff zero of its child rows are emitted in this op; `showMore`
+  // is totalChildren − renderedSoFar − emittedThisOp when that is > 0
+  // AND (some child rows were emitted this op, OR the budget was
+  // exhausted at or before the container's children), else null.
+  // `exhausted` is true iff the budget reached 0 during the op — every
+  // container whose turn arrives after that is still emitted (if its
+  // row unit fits) but renders no children, stays collapsed, and
+  // carries `showMore`, regardless of `expanded`.
+  // Depth cap (spec v0.5): rows are emitted at depths 1..200 only
+  // (root = depth 1); the children of a depth-200 container are never
+  // emitted, regardless of `expanded` or budget. The result always
+  // carries a NON-ENUMERABLE own boolean property `depthCapped` — true
+  // iff a depth-200 container with at least one child was visited —
+  // for the UI's one-time notice (same convention as findMatches'
+  // `capped`: defineProperty, enumerable: false, so plain key lists
+  // stay ['rows', 'exhausted']).
+  // Iterative pre-order traversal via an explicit LIFO stack — untrusted
+  // depth must never overflow the call stack; children are pushed in
+  // reverse enumeration order so the first child is popped (and emitted)
+  // first. A stack frame is O(1) in fresh allocations: it stores
+  // { node, key, depth, parentFrame } (parentFrame = the parent
+  // container's frame, null at the root) and rebuilds its path ONCE,
+  // at pop, from the parent frame's cached segments — no per-push array
+  // concatenation. Object children enumerate in plain Object.keys order
+  // (integer-like keys ascending, then string keys in insertion order —
+  // FR-4, never sorted), the key list computed ONCE per emitted object
+  // container and reused for both `childCount` and the child-window
+  // enumeration; arrays in index order.
+  // state: expanded(path, depth) → boolean · renderedCount:
+  // Map<path, n> rows already rendered per container (default 0) ·
+  // budget (default 20000) · cap (default 500). Rows are built by
+  // rowFor field by field — parsed values are never spread or copied
+  // into them; `value` and module state are never mutated.
+  function planRender(value, state) {
+    const budgetTotal = state?.budget ?? 20000;
+    const cap = state?.cap ?? 500;
+    const expanded = state?.expanded;
+    const renderedCount = state?.renderedCount;
+    const maxDepth = 200; // root = depth 1
+    const rows = [];
+    // Emitted container frames, in emission order; `collapsed`/`showMore`
+    // are finalized once their pushed child rows are accounted for.
+    const containerFrames = [];
+    // LIFO stack of frames { node, key, depth, parentFrame } — nodes
+    // whose row is not yet emitted. A frame's `key` is its typed path
+    // segment (array index, object key, null at the root); rows string
+    // it per the Row contract.
+    const stack = [{ node: value, key: null, depth: 1, parentFrame: null }];
+    let budget = budgetTotal;
+    let depthCapped = false;
+
+    while (budget > 0 && stack.length > 0) {
+      const frame = stack.pop();
+      const { node, key, depth, parentFrame } = frame;
+      // Path segments for this frame, cached on it: children pushed
+      // from here reference the parent's cached path — never a fresh
+      // concatenation per pushed frame.
+      frame.segments = parentFrame ? parentFrame.segments.concat(key) : [];
+      const segments = frame.segments;
+      const isContainer = node !== null && typeof node === 'object';
+      // Object keys ONCE per emitted object container: reused for
+      // childCount and the child-window enumeration below.
+      const objectKeys = isContainer && !Array.isArray(node) ? Object.keys(node) : null;
+      const childCount = isContainer
+        ? (objectKeys ? objectKeys.length : node.length)
+        : null;
+      const row = rowFor(segments, key, node, isContainer, childCount);
+      rows.push(row);
+      budget -= 1;
+      if (parentFrame) parentFrame.childrenEmitted += 1;
+      if (!isContainer) continue;
+
+      // Depth cap (root = depth 1): a depth-200 container is emitted
+      // but its children never; the truncation is reported only when
+      // it actually had children to lose.
+      const atCap = depth === maxDepth;
+      if (atCap && childCount > 0) depthCapped = true;
+      const renderedSoFar = renderedCount?.get(row.path) ?? 0;
+      // Container bookkeeping lives on the frame itself: children
+      // pushed from here carry `parentFrame: frame` and count into
+      // it above.
+      frame.row = row;
+      frame.totalChildren = childCount;
+      frame.renderedSoFar = renderedSoFar;
+      frame.childrenEmitted = 0;
+      // Budget AFTER this container's own row: 0 means the op is
+      // exhausted at (or before) this container's children.
+      frame.exhaustedAtChildren = budget === 0;
+      containerFrames.push(frame);
+      if (atCap || budget === 0 || !expanded || !expanded(row.path, depth)) continue;
+
+      // Window [renderedSoFar, renderedSoFar + toRender), clipped by cap
+      // and the budget left after this row.
+      const toRender = Math.max(0, Math.min(cap, budget, childCount - renderedSoFar));
+      const end = renderedSoFar + toRender;
+      if (Array.isArray(node)) {
+        for (let i = end - 1; i >= renderedSoFar; i -= 1) {
+          stack.push({ node: node[i], key: i, depth: depth + 1, parentFrame: frame });
+        }
+      } else {
+        for (let i = end - 1; i >= renderedSoFar; i -= 1) {
+          const childKey = objectKeys[i];
+          stack.push({ node: node[childKey], key: childKey, depth: depth + 1, parentFrame: frame });
+        }
+      }
+    }
+
+    for (const frame of containerFrames) {
+      const remaining = frame.totalChildren - frame.renderedSoFar - frame.childrenEmitted;
+      frame.row.collapsed = frame.childrenEmitted === 0;
+      frame.row.showMore = remaining > 0
+        && (frame.childrenEmitted > 0 || frame.exhaustedAtChildren)
+        ? remaining
+        : null;
+    }
+
+    const result = { rows, exhausted: budget === 0 };
+    // Non-enumerable own property, same convention as findMatches'
+    // `capped` — present on every result, invisible to plain key lists.
+    Object.defineProperty(result, 'depthCapped', { value: depthCapped, enumerable: false });
+    return result;
+  }
+
   return {
     isJsonContentType,
     parseErrorPosition,
@@ -282,5 +444,6 @@
     pathToString,
     valueAt,
     findMatches,
+    planRender,
   };
 }));
