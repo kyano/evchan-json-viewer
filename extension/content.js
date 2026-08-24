@@ -51,6 +51,12 @@
   const BUDGET = 20000;     // FR-8 — max rows per render op
   const CAP = 500;          // FR-8 — max children per container per op
   const DEFAULT_DEPTH = 3;  // FR-4 — default render: rows through depth 3
+  // FR-8 — the one-time notice text (SPECS v0.7). Static — never
+  // JSON-derived, so the §5 textContent-only rule is satisfied.
+  const DEPTH_NOTICE_TEXT = 'Content deeper than 200 levels is not auto-expanded.';
+  // FR-9 — the count suffix appended while a capped search is active
+  // (findMatches' non-enumerable `capped` marker is true).
+  const DEPTH_LIMITED_SUFFIX = ' · depth limited';
 
   // Closure state (PLANS §1.5):
   //   rawText  — FR-2 raw response text, extracted exactly once.
@@ -87,6 +93,10 @@
   // The header.jv-toolbar element itself (FR-6's raw offset measures its
   // height); set once by buildToolbar.
   let toolbarEl = null;
+  // The FR-8 one-time depth-200 notice (div.jv-notice): created by
+  // showDepthNotice on the first depth-capped full-tree render, then never
+  // re-shown and never removed for the activation's lifetime.
+  let noticeEl = null;
   // Toolbar controls (SPECS §5 — the brand span precedes these nine):
   // search input + count + prev/next, depth select, expand-all,
   // collapse-all, copy, and the view toggle.
@@ -513,6 +523,20 @@
     while (bodyEl.children[0]) bodyEl.children[0].remove();
   }
 
+  // FR-8: the one-time depth-200 notice. Only FULL-TREE render plans drive
+  // it: the core's depth cap is relative to the value passed in, so a
+  // per-container plan's `depthCapped` (scopedPlan) means "200 levels below
+  // that container" and must not be surfaced. Inserted between the toolbar
+  // and the tree body; once shown it is never re-shown or removed.
+  function showDepthNotice() {
+    if (noticeEl) return;
+    const el = document.createElement('div');
+    el.classList.add('jv-notice');
+    el.textContent = DEPTH_NOTICE_TEXT; // static text — never JSON-derived
+    rootEl.insertBefore(el, bodyEl);
+    noticeEl = el;
+  }
+
   // Full (re)render of the tree from the CACHED parsed value: one planRender
   // call with the given expansion predicate, rows[0] as the root node, the
   // remaining rows appended into the root's children. The predicate encodes
@@ -533,6 +557,9 @@
       budget: BUDGET,
       cap: CAP,
     });
+    // The plan's non-enumerable `depthCapped` (SPECS §3) — captured up
+    // front and consumed at the commit point below.
+    const depthCapped = plan.depthCapped;
     const rootNode = createNodeElement(plan.rows[0], [], parsed.value);
     const childRows = plan.rows.slice(1);
     if (childRows.length > 0) {
@@ -541,7 +568,10 @@
       rootRec.renderedCount += appendNodeRows(rootChildren, childRows, [], parsed.value).added;
       syncShowMore(rootChildren, rootNode, rootRec);
     }
-    // Commit — the only live-DOM touches of the whole operation.
+    // Commit — the only live-DOM touches of the whole operation. The
+    // notice (FR-8) commits WITH the tree: a throw mid-build above must
+    // not leave a notice for a tree that never replaced the old one.
+    if (depthCapped) showDepthNotice();
     clearBody();
     bodyEl.appendChild(rootNode);
   }
@@ -694,11 +724,16 @@
   }
 
   // Put the active-match class + scroll on `row` and set the 'k of N'
-  // count (k and N come from the search state — never re-derived).
+  // count (k and N come from the search state — never re-derived). FR-9:
+  // when the core's depth cap truncated the search (the matches array's
+  // non-enumerable `capped`), the count row appends the suffix; it clears
+  // with the search (clearSearch empties the whole count).
   function activateRow(row) {
     row.classList.add('jv-match-active');
     row.scrollIntoView();
-    countEl.textContent = `${search.rendered[search.active].k} of ${search.matches.length}`;
+    countEl.textContent =
+      `${search.rendered[search.active].k} of ${search.matches.length}` +
+      (search.matches.capped === true ? DEPTH_LIMITED_SUFFIX : '');
   }
 
   // FR-9: the search over the CACHED parsed value — never a re-parse

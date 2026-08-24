@@ -124,6 +124,18 @@ function makeEl(win, tagName) {
     el.children.push(child);
     return child;
   };
+  el.insertBefore = (child, ref) => {
+    if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1);
+    child.parent = el;
+    if (ref) {
+      const i = el.children.indexOf(ref);
+      if (i < 0) throw new Error('dom-stub: insertBefore reference is not a child');
+      el.children.splice(i, 0, child);
+    } else {
+      el.children.push(child);
+    }
+    return child;
+  };
   el.remove = () => {
     const p = el.parent;
     if (p) p.children.splice(p.children.indexOf(el), 1);

@@ -55,6 +55,12 @@
 #jv-root[data-state="raw"] .jv-body {
   display: none;
 }
+/* The one-time depth-200 notice (FR-8, v0.7) is about the tree, so it is
+   hidden in the raw state like .jv-body (keeping #jv-root the toolbar
+   strip only). */
+#jv-root[data-state="raw"] .jv-notice {
+  display: none;
+}
 
 /* Box-sizing reset for the viewer and everything under it. */
 #jv-root,
@@ -157,6 +163,16 @@
   flex: 1 1 auto;
   overflow: auto;
   padding: 8px 12px;
+}
+
+/* One-time depth-200 notice (FR-8, v0.7): a static single line between
+   the toolbar and the tree body — present only when a full-tree render
+   hit the core's depth cap (SPECS §5 lists the element). */
+#jv-root .jv-notice {
+  flex: none;
+  padding: 2px 12px;
+  font-size: 11px;
+  color: var(--jv-null);
 }
 
 /* One tree row: a horizontal flex line. */

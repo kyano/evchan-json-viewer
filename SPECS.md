@@ -4,10 +4,10 @@
 
 | | |
 |---|---|
-| Version | 0.6 |
+| Version | 0.7 |
 | Date | 2026-08-22 |
-| State | Validated: owner review + R4 dual review (general + security-reviewer, 2025-08-22); all 32 findings dispositioned (accepted, none rejected) |
-| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). v0.6 (2026-08-22, owner-validated after the first Safari manual test of C5): FR-6 raw view corrected — (a) the raw-state `.jv-body` hiding is CSS-only under `data-state="raw"` (the content script never writes `.jv-body`'s inline display — the JS-side write desynced from the CSS state and blanked the tree view on return to it); (b) the raw state offsets the original body below the toolbar via a captured/restored inline `padding-top` set to the toolbar's measured height (the `pointer-events` pass-through alone still left the fixed toolbar strip occluding the top of the restored document), and `#jv-root` is a top strip (toolbar height only) in `raw` state. |
+| State | Validated: v0.7 delta owner-validated 2026-08-22 (C6 follow-up C6-03 — option (a), implement); prior state: owner review + R4 dual review (general + security-reviewer); all 32 findings dispositioned (accepted, none rejected) |
+| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). v0.6 (2026-08-22, owner-validated after the first Safari manual test of C5): FR-6 raw view corrected — (a) the raw-state `.jv-body` hiding is CSS-only under `data-state="raw"` (the content script never writes `.jv-body`'s inline display — the JS-side write desynced from the CSS state and blanked the tree view on return to it); (b) the raw state offsets the original body below the toolbar via a captured/restored inline `padding-top` set to the toolbar's measured height (the `pointer-events` pass-through alone still left the fixed toolbar strip occluding the top of the restored document), and `#jv-root` is a top strip (toolbar height only) in `raw` state. v0.7 (2026-08-22, owner-validated — executes C6 follow-up C6-03, option (a)): depth-200 notice defined and spec'd — FR-8 gains the one-time `div.jv-notice` line (between toolbar and tree body, static text, driven by full-tree render plans' `depthCapped` only) and FR-9's count row reads `k of N · depth limited` while a capped search is active; FR-9's 'Navigation vs. budget' bullet reworded to the validated C6 behavior (navigation cycles only among rendered matches and never triggers extra rendering). |
 
 ## 1. Product
 
@@ -177,10 +177,18 @@ suffix; boolean/null/number forms exact.
   *Expand all*, *Show more*) appends at most **20,000 rows** total; when the
   budget is exhausted, remaining children stay collapsed and their parent
   shows *Show more (N more)* regardless of expansion state.
+- **Depth-200 notice:** a full-tree render whose plan carries the
+  `depthCapped` marker (§3) shows a one-time notice line — `div.jv-notice`,
+  between the toolbar and the tree body — with the static text "Content
+  deeper than 200 levels is not auto-expanded." Shown once per page
+  activation (never removed, never re-shown); absent on non-capped pages.
+  Per-node expansions (chevron, *Show more*) are bounded per operation and
+  do not trigger or change the notice.
 
 **Accepts:** unit — cap arithmetic (100k items → 500 rows +
 "Show more (99500 more)"); nested-wide 500×500 tree → initial render stops
-at the 20,000-row budget and the page stays responsive. Manual — a
+at the 20,000-row budget and the page stays responsive; the one-time depth
+notice on *Expand all* of a >200-level document (DOM level). Manual — a
 100k-item array page stays responsive.
 
 ### FR-9 · Search
@@ -191,26 +199,30 @@ at the 20,000-row budget and the page stays responsive. Manual — a
   `String(value)`); case-insensitivity = `toLowerCase` on both sides (full
   Unicode case folding is out of scope).
 - Results: count shows `k of N`; after each search the first match is active
-  (`1 of N`, 1-based); the count is empty when the query is empty. Ancestors
-  of every renderable match are expanded (**additive** — search never
-  collapses); rows get `.jv-match`; the active match is scrolled into view.
+  (`1 of N`, 1-based); the count is empty when the query is empty. When the
+  core's depth cap truncated the search (§3 `capped` marker — content deeper
+  than 200 levels exists but is not searched), the count row reads
+  `k of N · depth limited`; the suffix lives only while that search is
+  active and clears with it. Ancestors of every renderable match are
+  expanded (**additive** — search never collapses); rows get `.jv-match`;
+  the active match is scrolled into view.
 - `↑`/`↓` (and Enter / Shift+Enter) cycle the active match, wrapping around.
 - **Cap:** only matches whose ancestors can be expanded within the FR-8
   budget are expanded/highlighted/navigable — the first 500 *renderable*
   matches in document order; all remaining matches are counted but not
   rendered.
-- **Navigation vs. budget:** if the active match's row is not in the DOM,
-  append *Show more* batches along its ancestor chain (within the FR-8
-  budget) until it exists; if the budget is exhausted, skip to the next match
-  whose row is in the DOM.
+- **Navigation vs. budget:** `↑`/`↓` cycle only among the rendered matches
+  (wrapping at both ends); matches that are counted but not rendered (FR-8
+  budget) are skipped — navigation never triggers extra rendering.
 - Changing the depth select clears the search.
 - Clearing the query (empty input or Esc) removes highlight/active state;
   expansion is not reverted.
 - Pure: `findMatches(value, query) → path[]` (§3).
 
 **Accepts:** unit — key hit, value hit, case-insensitivity, array-index
-paths, stable document order, empty query → `[]`. Manual — search on a large
-page: count correct, navigation wraps.
+paths, stable document order, empty query → `[]`. DOM level — the
+`k of N · depth limited` suffix on capped searches. Manual — search on a
+large page: count correct, navigation wraps.
 
 ### FR-10 · Error display
 
@@ -299,8 +311,9 @@ JSONView.findMatches(value, query) → Array<Array<string | number>>
   // depth-first; objects in JS own-property order (integer-like keys
   // ascending first), arrays in index order; empty query → []
   // terminates on arbitrarily nested input: iterative, or capped at
-  // effective depth 200 (deeper content unmatched, one-time notice in the
-  // search count row)
+  // effective depth 200 (deeper content unmatched; the UI's search count
+  // row then reads `k of N · depth limited` while the capped search is
+  // active — FR-9)
 
 JSONView.planRender(value, state) → { rows: Row[], exhausted: boolean }
   // Pure, iterative, strictly read-only over value.
@@ -336,8 +349,10 @@ JSONView.planRender(value, state) → { rows: Row[], exhausted: boolean }
   //   a depth-200 container are never emitted; the result always carries a
   //   NON-ENUMERABLE own boolean property `depthCapped` — true iff that cap
   //   truncated the plan (a depth-200 container with at least one child was
-  //   visited) — for the UI's one-time notice (same convention as
-  //   findMatches' `capped`)
+  //   visited) — for the UI's one-time `div.jv-notice` line (FR-8), shown
+  //   only from full-tree renders — never from per-container plans, whose
+  //   depth is relative to the container (same convention as findMatches'
+  //   `capped`)
 ```
 
 ## 4. Manifest & packaging
@@ -373,15 +388,16 @@ JSONView.planRender(value, state) → { rows: Row[], exhausted: boolean }
 
 ```
 #jv-root[data-state=tree|error|raw]
-└─ header.jv-toolbar
-   ├─ span.jv-brand                      "EVChan JSON Viewer"
-   ├─ input.jv-search[type=search]
-   ├─ span.jv-search-count
-   ├─ button.jv-search-prev   button.jv-search-next
-   ├─ select.jv-depth                         1 | 2 | 3 (default 3)
-   ├─ button.jv-expand-all   button.jv-collapse-all
-   ├─ button.jv-copy                          "Copy JSON"
-   └─ button.jv-toggle-view                   "Show raw" | "Show tree"
+├─ header.jv-toolbar
+│  ├─ span.jv-brand                      "EVChan JSON Viewer"
+│  ├─ input.jv-search[type=search]
+│  ├─ span.jv-search-count
+│  ├─ button.jv-search-prev   button.jv-search-next
+│  ├─ select.jv-depth                         1 | 2 | 3 (default 3)
+│  ├─ button.jv-expand-all   button.jv-collapse-all
+│  ├─ button.jv-copy                          "Copy JSON"
+│  └─ button.jv-toggle-view                   "Show raw" | "Show tree"
+├─ div.jv-notice                          FR-8 one-time notice; absent unless needed
 └─ main.jv-body
    └─ div.jv-node[data-path][data-type][data-collapsed]     (nested)
       ├─ div.jv-row
@@ -412,6 +428,10 @@ Rules:
   `#jv-root[data-state="raw"]`; in `raw` state `#jv-root` is a top strip
   (toolbar height only), not the full-viewport overlay.
 - Search classes on `.jv-row`: `.jv-match`, `.jv-match-active`.
+- `div.jv-notice` (FR-8): the one-time depth-200 notice between the toolbar
+  and `main.jv-body` — present only when a full-tree render was depth-capped;
+  static text set via `textContent`; shown once, never removed; hidden in
+  `raw` state (with `.jv-body`).
 - All JSON-derived or engine-derived text — keys, values, summaries, paths,
   `error.message`, line/column, match count, *Show more* labels — is set only
   via `textContent` or `setAttribute`. Forbidden anywhere in the extension:
@@ -438,7 +458,9 @@ see §0); test titles start with `[FR-n]`. Core is imported through its UMD foot
   (top-level + nested), `parseErrorPosition` against fixed synthetic
   messages (both regex forms + null case)
 - FR-7: the 200/201 boundary (exact truncated string), control-char escape
-- FR-8: cap arithmetic, the 20,000-row budget on a nested-wide tree
+- FR-8: cap arithmetic, the 20,000-row budget on a nested-wide tree,
+  depth-200 notice (`.jv-notice` line + the `k of N · depth limited` search
+  count suffix — DOM level)
 - FR-9: order (incl. integer-like keys), case, array indices, empty query,
   500-renderable-match cap vs full count
 - FR-11: `pathToString` cases
@@ -451,7 +473,8 @@ Content-Type (`*+json` needs an explicit header).
 1. `application/json` object page → tree, rows through depth 3 (FR-1/4)
 2. `*+json` page activates; HTML page with JSON-looking text is untouched (FR-1)
 3. 100k-item array and nested-wide `wide-nested.json` → responsive,
-   *Show more* works, budget honored (FR-8)
+   *Show more* works, budget honored; *Expand all* on `wide-nested.json`
+   (>200 levels) shows the one-time depth notice (FR-8)
 4. Search: key hit, value hit, count, `↑`/`↓` wrap (FR-9)
 5. Invalid JSON → error card → *View raw* (FR-10/6)
 6. *Copy JSON* / *Copy value* / *Copy path* → correct clipboard (FR-5/11)
