@@ -1,6 +1,7 @@
-// EVChan JSON Viewer — content script (C5: activation gate, tree rendering,
-// toolbar + view toggle, error card). FR-1, FR-2, FR-4, FR-5, FR-6,
-// FR-8 (DOM side), FR-10, SPECS §5.
+// EVChan JSON Viewer — content script (C6: activation gate, tree rendering,
+// toolbar + view toggle, error card, search UI, per-node + Copy JSON
+// actions). FR-1, FR-2, FR-4, FR-5, FR-6, FR-8 (DOM side), FR-9, FR-10,
+// FR-11, SPECS §5.
 //
 // Plain script (no modules/require), loaded AFTER json-view-core.js, which
 // attaches window.JSONView (manifest js order). A single IIFE holds
@@ -27,6 +28,15 @@
 //          restored to the captured original on exit; the .jv-body
 //          visibility in raw state is CSS-owned under data-state="raw"
 //          (the script never writes its inline display).
+//   FR-9 — the search runs over the CACHED parse (findMatches — never a
+//          re-parse); a 200 ms debounce settles each input burst into
+//          exactly one run; expansion is ADDITIVE (pre-expanded nodes and
+//          match ancestors only — the search never collapses); clearing
+//          removes highlights/count/input only — the expansion stays.
+//   FR-11 — the copy actions (per-row value/path, Copy JSON) write to the
+//          clipboard on click: JSON-derived text never enters the DOM; a
+//          missing or rejecting clipboard, or a too-deep JSON.stringify,
+//          lands in a static inline button state and never throws.
 //   §5   — all JSON/engine-derived text goes through textContent or
 //          setAttribute only; the HTML-string injection APIs forbidden by
 //          SPECS §5 are used nowhere in this extension.
@@ -55,12 +65,21 @@
   //   originalBodyPaddingTop — the original body's inline padding-top,
   //              captured at entry; showRaw offsets it by the toolbar's
   //              measured height and showTree restores THAT value (FR-6).
+  //   search   — the active FR-9 search, or null: { matches (the FULL
+  //              findMatches path list), rendered (the in-DOM subset, in
+  //              document order, each { row, k } — k is the 1-based index
+  //              in the FULL matches list, because rendered is NOT always
+  //              a contiguous prefix of it), active (index into rendered)
+  //              }.
+  //   searchTimer — the pending FR-9 debounce timer id, or null.
   let rawText = '';
   let parsed = null;
   let view = 'tree';
   const nodeData = new WeakMap();
   let originalBodyDisplay = '';
   let originalBodyPaddingTop = '';
+  let search = null;
+  let searchTimer = null;
   // Structural refs to the extension UI, set once by buildRoot — held by
   // reference, never re-queried off the live DOM.
   let rootEl = null;
@@ -90,14 +109,15 @@
     console.error(`${ERROR_PREFIX} ${detail}`, message);
   }
 
-  // Per-handler isolation: every user-gesture handler gets its own
-  // try/catch. Handlers build DOM detached and commit at the end, so a
-  // throw cannot leave a half-built element attached or the toolbar
-  // unresponsive.
+  // Per-handler isolation: every user-gesture AND debounce handler gets
+  // its own try/catch. Handlers build DOM detached and commit at the end,
+  // so a throw cannot leave a half-built element attached or the toolbar
+  // unresponsive. The wrapper forwards its arguments to fn — the keydown
+  // handler needs the event; the zero-argument call sites are unaffected.
   function safeHandler(detail, fn) {
-    return function () {
+    return function (...args) {
       try {
-        fn();
+        fn(...args);
       } catch (err) {
         logError(detail, err);
       }
@@ -178,9 +198,17 @@
       if (row.leaf.truncated) valueEl.classList.add('jv-truncated');
       rowEl.appendChild(valueEl);
     }
-    // Empty in C5; per-node copy actions are wired in C6.
+    // FR-11 hover actions: every row carries Copy value; every row EXCEPT
+    // the root (key null) also carries Copy path. The labels are static
+    // strings via textContent — never JSON-derived. Each handler closes
+    // over this row's value / segments and its OWN button element — held
+    // by reference, never re-queried.
     const actionsEl = document.createElement('span');
     actionsEl.classList.add('jv-actions');
+    actionsEl.appendChild(createCopyButton('jv-copy-value', 'Copy value', 'copy value failed', (btn) => copyValue(value, btn)));
+    if (row.key !== null) {
+      actionsEl.appendChild(createCopyButton('jv-copy-path', 'Copy path', 'copy path failed', (btn) => copyPath(segments, btn)));
+    }
     rowEl.appendChild(actionsEl);
 
     return el;
@@ -291,6 +319,69 @@
     return { added: baseChildren, top };
   }
 
+  // --- FR-11 copy actions (per-row hover actions + Copy JSON) ----------------
+
+  // The single clipboard-write path (FR-11 per-row, FR-5 Copy JSON):
+  // navigator.clipboard.writeText on a user gesture. A MISSING API (non-
+  // secure context — a plain http:// page) and a REJECTED write both land
+  // in the same inline state on the clicked button and never throw; no
+  // fallback (SPECS §7). The state is "brief" per the spec, but v1 keeps
+  // it until the next click on that button overwrites it — no auto-revert
+  // timer (YAGNI; the tests pin the immediate state only). These are
+  // designed inline states, not handler failures — no console.error.
+  function writeClipboard(text, btn) {
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== 'function') {
+      btn.textContent = 'clipboard unavailable';
+      return;
+    }
+    Promise.resolve(clipboard.writeText(text)).catch(() => {
+      btn.textContent = 'clipboard unavailable';
+    });
+  }
+
+  // FR-11 Copy value: a string leaf copies its UNQUOTED text; the other
+  // leaves (number/boolean/null) copy String(value); object/array copy
+  // compact JSON.stringify. `JSON.stringify` resolves DYNAMICALLY at click
+  // time — the engine's depth limit is the spec's throw trigger — and a
+  // throw sets the inline state and copies NOTHING, without escaping the
+  // handler (a designed state — no console.error).
+  function copyValue(value, btn) {
+    let text;
+    if (typeof value === 'string') {
+      text = value; // the unquoted leaf text (FR-11)
+    } else if (typeof value === 'object' && value !== null) {
+      try {
+        text = JSON.stringify(value);
+      } catch {
+        btn.textContent = 'value too deep to copy';
+        return; // nothing copied
+      }
+    } else {
+      text = String(value); // number / boolean / null
+    }
+    writeClipboard(text, btn);
+  }
+
+  // FR-11 Copy path: pathToString(segments) — the typed segments from the
+  // node's WeakMap record, never re-derived from the display-only
+  // data-path attribute.
+  function copyPath(segments, btn) {
+    writeClipboard(window.JSONView.pathToString(segments), btn);
+  }
+
+  // A .jv-actions hover button (FR-11): static label via textContent, its
+  // OWN click handler through safeHandler — and the handler receives the
+  // button ELEMENT by reference (the inline failure states are written
+  // onto it, never re-located by query).
+  function createCopyButton(cls, label, detail, onCopy) {
+    const btn = document.createElement('button');
+    btn.classList.add(cls);
+    btn.textContent = label;
+    btn.addEventListener('click', safeHandler(detail, () => onCopy(btn)));
+    return btn;
+  }
+
   // One toolbar button: class + label, both via textContent (the labels are
   // static strings — never JSON-derived).
   function toolbarButton(cls, label) {
@@ -301,12 +392,10 @@
   }
 
   // header.jv-toolbar with the full §5 control set, in order: brand ·
-  // search input + count + ↑/↓ (FR-9 — STRUCTURAL in C5, wired in C6) ·
-  // depth select 1|2|3 (default 3) · Expand all · Collapse all · Copy JSON
-  // (STRUCTURAL in C5, wired in C6) · Show raw ↔ Show tree (FR-6). The
-  // refs land on the closure state; C5 wires only the depth select,
-  // expand-all, collapse-all, and the view toggle — each through its own
-  // safeHandler detail string.
+  // search input + count + ↑/↓ (FR-9) · depth select 1|2|3 (default 3) ·
+  // Expand all · Collapse all · Copy JSON (FR-5) · Show raw ↔ Show tree
+  // (FR-6). The refs land on the closure state; every control is wired
+  // here, each through its own safeHandler detail string.
   function buildToolbar(header) {
     toolbarEl = header; // FR-6 — the raw offset measures the toolbar's height
     const brand = document.createElement('span');
@@ -317,6 +406,10 @@
     searchEl = document.createElement('input');
     searchEl.classList.add('jv-search');
     searchEl.setAttribute('type', 'search');
+    // FR-9 wiring: both listeners on the input ITSELF — the stub has no
+    // event bubbling, and the input level is correct in a real browser too.
+    searchEl.addEventListener('input', safeHandler('search input failed', onSearchInput));
+    searchEl.addEventListener('keydown', safeHandler('search key failed', onSearchKey));
     header.appendChild(searchEl);
 
     countEl = document.createElement('span');
@@ -324,8 +417,12 @@
     header.appendChild(countEl);
 
     prevBtn = toolbarButton('jv-search-prev', '↑');
+    // FR-9: the §5 toolbar arrows drive the same navigation as the
+    // keyboard (step is a no-op while no search is active).
+    prevBtn.addEventListener('click', safeHandler('search prev failed', () => step(-1)));
     header.appendChild(prevBtn);
     nextBtn = toolbarButton('jv-search-next', '↓');
+    nextBtn.addEventListener('click', safeHandler('search next failed', () => step(1)));
     header.appendChild(nextBtn);
 
     depthSelect = document.createElement('select');
@@ -351,6 +448,9 @@
     collapseAllBtn.addEventListener('click', safeHandler('collapse all failed', onCollapseAll));
 
     copyBtn = toolbarButton('jv-copy', 'Copy JSON');
+    // FR-5 Copy JSON: the EXACT FR-2 raw text captured at entry — original
+    // whitespace preserved, never a re-stringified value.
+    copyBtn.addEventListener('click', safeHandler('copy JSON failed', () => writeClipboard(rawText, copyBtn)));
     header.appendChild(copyBtn);
 
     toggleViewBtn = toolbarButton('jv-toggle-view', 'Show raw');
@@ -496,25 +596,214 @@
   // --- FR-5 toolbar re-renders ---------------------------------------------------
 
   // Depth N: nodes at depth < N expanded — rows through depth N, with
-  // depth-N nodes present but collapsed (spec delta 3b). The guard covers
-  // the error state, where the select is disabled: the stub cannot emulate
-  // 'disabled' (a disabled select can still dispatch there), in a real
-  // browser the guard is harmless.
+  // depth-N nodes present but collapsed (spec delta 3b). FR-9: a depth
+  // change also CLEARS the search (input, count, highlights) before the
+  // re-render. The guard covers the error state, where the select is
+  // disabled: the stub cannot emulate 'disabled' (a disabled select can
+  // still dispatch there), in a real browser the guard is harmless.
   function onDepthChange() {
     if (!parsed.ok) return;
+    clearSearch();
     renderTree((path, depth) => depth < Number(depthSelect.value));
   }
 
-  // FR-5: every node expanded (subject to the FR-8 cap/budget).
+  // FR-5: every node expanded (subject to the FR-8 cap/budget). FR-9: a
+  // full re-render detaches the highlighted rows, so the search UI state
+  // — input, count, classes, nav state — is dropped with them: clear
+  // BEFORE the re-render (the depth-change pattern, generalized to every
+  // full re-render of the toolbar).
   function onExpandAll() {
     if (!parsed.ok) return;
+    clearSearch();
     renderTree(() => true);
   }
 
-  // FR-5: the root row stays visible, everything else collapsed.
+  // FR-5: the root row stays visible, everything else collapsed. FR-9:
+  // clear the search first — the full re-render detaches the highlighted
+  // rows, dropping the search UI state with them (as in onExpandAll).
   function onCollapseAll() {
     if (!parsed.ok) return;
+    clearSearch();
     renderTree(() => false);
+  }
+
+  // --- FR-9 search (200 ms debounce, additive expansion, navigation) ---------
+
+  const DEBOUNCE_MS = 200; // FR-9 — the search runs 200 ms after input stops
+
+  // Iterative pre-order walk of every element in the subtree (root
+  // included) — an EXPLICIT stack, so untrusted depth must never overflow
+  // the call stack. `visit(element)` for each element.
+  function walkSubtree(root, visit) {
+    const stack = [root];
+    while (stack.length) {
+      const el = stack.pop();
+      visit(el);
+      for (let i = el.children.length - 1; i >= 0; i -= 1) stack.push(el.children[i]);
+    }
+  }
+
+  // The paths of every EXPANDED node (data-collapsed 'false') in the LIVE
+  // tree, captured BEFORE the search re-render — the search's expansion is
+  // additive (FR-9: it never collapses), so these must survive it.
+  function captureExpandedPaths() {
+    const expanded = new Set();
+    walkSubtree(bodyEl.children[0], (el) => {
+      // Host pages share the DOM: a foreign .jv-node-classed element a
+      // hostile page injected into our tree has no record — skip it
+      // instead of aborting the walk (the contained TypeError on
+      // record.segments was the pre-fix behavior, with one spurious
+      // 'search failed' log and the search never applied).
+      const rec = nodeData.get(el);
+      if (!rec) return;
+      if (el.classList.contains('jv-node') && el.getAttribute('data-collapsed') === 'false') {
+        expanded.add(window.JSONView.pathToString(rec.segments));
+      }
+    });
+    return expanded;
+  }
+
+  // Every prefix of every match path — the match itself included, and the
+  // EMPTY root path (a match under the root requires the root expanded) —
+  // as pathToString strings: the match side of the additive expansion set.
+  function matchAncestors(matches) {
+    const ancestors = new Set();
+    for (const path of matches) {
+      for (let i = 0; i <= path.length; i += 1) {
+        ancestors.add(window.JSONView.pathToString(path.slice(0, i)));
+      }
+    }
+    return ancestors;
+  }
+
+  // The just-rendered tree, walked once: pathToString(segments) → the
+  // node's .jv-row. The row is ALWAYS the node's first child (see
+  // createNodeElement's append order), so no per-node query is needed.
+  function rowPathMap() {
+    const rowMap = new Map();
+    walkSubtree(bodyEl, (el) => {
+      // Same record guard as captureExpandedPaths: a host page can inject
+      // record-less .jv-node-classed elements — skip them, never abort.
+      const rec = nodeData.get(el);
+      if (!rec) return;
+      if (el.classList.contains('jv-node')) {
+        rowMap.set(window.JSONView.pathToString(rec.segments), el.children[0]);
+      }
+    });
+    return rowMap;
+  }
+
+  // Put the active-match class + scroll on `row` and set the 'k of N'
+  // count (k and N come from the search state — never re-derived).
+  function activateRow(row) {
+    row.classList.add('jv-match-active');
+    row.scrollIntoView();
+    countEl.textContent = `${search.rendered[search.active].k} of ${search.matches.length}`;
+  }
+
+  // FR-9: the search over the CACHED parsed value — never a re-parse
+  // (FR-3), never a re-read of the body (FR-2). `matches` may carry the
+  // core's non-enumerable `capped` marker (convention 1.8(2)) when the
+  // core's depth-200 cap truncates the search; its one-time notice has no
+  // C6 owner (open C5 watch item) — .length and iteration are unaffected,
+  // so there is nothing to handle here.
+  function runSearch(query) {
+    if (!parsed.ok) return; // error state: the search controls are disabled
+    const matches = window.JSONView.findMatches(parsed.value, query);
+    if (matches.length === 0) {
+      // No matches (the empty query included): one clear path for every
+      // "no active search" outcome. UNPINNED choice: a non-empty query
+      // with zero hits also clears the input. No re-render — the tree is
+      // unchanged, so any earlier expansion simply stays.
+      clearSearch();
+      return;
+    }
+    // Capture what the LIVE tree has expanded, re-render with the ADDITIVE
+    // predicate (pre-expanded ∪ match ancestors — the search never
+    // collapses), then map the FRESH tree's rows.
+    const preExpanded = captureExpandedPaths();
+    const ancestors = matchAncestors(matches);
+    renderTree((path) => preExpanded.has(path) || ancestors.has(path));
+    const rowMap = rowPathMap();
+    // k = the 1-based index in the FULL matches list: rendered is NOT
+    // always a contiguous prefix of it (per-container cap windows, budget
+    // skips), so k must never come from the position within rendered.
+    const rendered = matches
+      .map((path, i) => ({ row: rowMap.get(window.JSONView.pathToString(path)), k: i + 1 }))
+      .filter((entry) => entry.row);
+    if (rendered.length === 0) {
+      clearSearch(); // matches exist but none is renderable — same as zero
+      return;
+    }
+    search = { matches, rendered, active: 0 };
+    for (const entry of rendered) entry.row.classList.add('jv-match');
+    activateRow(rendered[0].row); // first match active — '1 of N'
+  }
+
+  // FR-9 navigation: cycle the active match among the RENDERED matches
+  // only — the unrendered ones have no row to activate. Bounded modulo
+  // arithmetic — one O(1) step, no loop: a step past the last rendered
+  // match wraps immediately to the first in-DOM match.
+  function step(dir) {
+    if (!search) return;
+    const n = search.rendered.length;
+    const next = (search.active + dir + n) % n;
+    search.rendered[search.active].row.classList.remove('jv-match-active');
+    search.active = next;
+    activateRow(search.rendered[next].row);
+  }
+
+  // FR-9 clearing: remove the highlights the CURRENT search tracks (class
+  // ops only — a tracked row may already be detached, in which case the op
+  // is a no-op for the live DOM) and reset the search UI (input, count,
+  // state). Deliberately NO re-render: the expansion caused by the search
+  // is not reverted (FR-9).
+  function clearSearch() {
+    if (search) {
+      for (const entry of search.rendered) {
+        entry.row.classList.remove('jv-match');
+        entry.row.classList.remove('jv-match-active');
+      }
+    }
+    countEl.textContent = '';
+    searchEl.value = '';
+    search = null;
+  }
+
+  // FR-9 input: every 'input' event re-arms the 200 ms debounce — the
+  // pending timer is cleared and re-scheduled, so a burst settles into
+  // exactly ONE run. window.setTimeout is called DYNAMICALLY (the debounce
+  // test installs a counting wrapper there before load), and the callback
+  // reads the input at FIRE time — the settled value.
+  function onSearchInput() {
+    if (!parsed.ok) return; // error state: the input is disabled
+    if (searchTimer !== null) window.clearTimeout(searchTimer);
+    searchTimer = window.setTimeout(() => {
+      searchTimer = null;
+      // A debounced callback is a handler too (PLANS §1.5): its own
+      // try/catch, one static-prefix log, the toolbar left responsive.
+      try {
+        runSearch(searchEl.value);
+      } catch (err) {
+        logError('search failed', err);
+      }
+    }, DEBOUNCE_MS);
+  }
+
+  // FR-9 keyboard, attached on the search input ITSELF (the test stub has
+  // no event bubbling — a document-level listener would be unreachable
+  // from the input; the input level is correct in a real browser too):
+  // ↓/Enter advance, ↑/Shift+Enter go back (step wraps both ways), Esc
+  // clears the input, the count, and the highlights (the expansion stays).
+  function onSearchKey(event) {
+    if (!parsed.ok) return; // error state: the input is disabled
+    if (event.key === 'Escape') {
+      clearSearch();
+    } else if (event.key === 'ArrowDown' || (event.key === 'Enter' && !event.shiftKey)) {
+      step(1);
+    } else if (event.key === 'ArrowUp' || (event.key === 'Enter' && event.shiftKey)) {
+      step(-1);
+    }
   }
 
   // --- FR-6 view state machine (tree | error | raw) ----------------------------
@@ -541,15 +830,17 @@
   }
 
   // Back to the extension view, re-rendered in the DEFAULT state (FR-6,
-  // convention 1.8(5)) from the CACHED parsed value — never a re-parse,
-  // never a re-read of the body — or the error card when parsing failed
-  // (the state is terminal in v1). The body's padding-top returns to its
-  // captured original, undoing showRaw's toolbar offset.
+  // convention 1.8(5) — "depth 3, no search active", so a running search
+  // is cleared) from the CACHED parsed value — never a re-parse, never a
+  // re-read of the body — or the error card when parsing failed (the state
+  // is terminal in v1). The body's padding-top returns to its captured
+  // original, undoing showRaw's toolbar offset.
   function showTree() {
     const state = parsed.ok ? 'tree' : 'error';
     rootEl.setAttribute('data-state', state);
     view = state;
     depthSelect.value = String(DEFAULT_DEPTH); // 1.8(5) — the select mirrors the default re-render
+    clearSearch(); // FR-6: the default state has no search active
     renderBody();
     document.body.style.display = 'none';
     // FR-6 (v0.6): mirror of showRaw's offset — restore the body's
