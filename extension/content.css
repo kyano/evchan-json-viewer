@@ -1,0 +1,192 @@
+/* EVChan JSON Viewer — baseline stylesheet (C4).
+ *
+ * Full styling is a later group (C5). Everything is scoped under #jv-root:
+ * nothing leaks into the host page, and the #jv-root anchor gives the
+ * viewer's selectors enough specificity that host CSS cannot easily break
+ * it. No CSS content/attr() anywhere — no JSON-derived value ever reaches
+ * a CSS property (SPECS §5).
+ */
+
+#jv-root {
+  /* Theme tokens (advisory light values; the dark variant overrides below). */
+  --jv-bg: #ffffff;
+  --jv-fg: #24292f;
+  --jv-key: #0550ae;
+  --jv-string: #0a7f3f;
+  --jv-number: #8250df;
+  --jv-boolean: #bc4c00;
+  --jv-null: #6e7781;
+  --jv-match: #fff8c5;
+
+  /* Fixed viewport overlay; sibling of the (hidden) original body. */
+  position: fixed;
+  inset: 0;
+  z-index: 2147483647; /* stay above any host layer; the body is hidden anyway */
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--jv-bg);
+  color: var(--jv-fg);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+/* raw state (C4 direction only — the 'Show tree' button lands in C5):
+   the overlay must not cover or intercept the restored original body;
+   the toolbar stays (FR-6). */
+#jv-root[data-state="raw"] {
+  background: transparent;
+  pointer-events: none;
+}
+#jv-root[data-state="raw"] .jv-toolbar {
+  pointer-events: auto;
+}
+
+/* Box-sizing reset for the viewer and everything under it. */
+#jv-root,
+#jv-root *,
+#jv-root *::before,
+#jv-root *::after {
+  box-sizing: border-box;
+}
+
+@media (prefers-color-scheme: dark) {
+  #jv-root {
+    --jv-bg: #0d1117;
+    --jv-fg: #e6edf3;
+    --jv-key: #79c0ff;
+    --jv-string: #7ee787;
+    --jv-number: #d2a8ff;
+    --jv-boolean: #ffa657;
+    --jv-null: #8b949e;
+    --jv-match: #57410a;
+  }
+}
+
+/* Toolbar — sticky skeleton; only the brand in C4 (controls land in C5). */
+#jv-root .jv-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: var(--jv-bg);
+  border-bottom: 1px solid rgba(128, 128, 128, 0.35);
+}
+
+#jv-root .jv-brand {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+#jv-root .jv-body {
+  flex: 1 1 auto;
+  overflow: auto;
+  padding: 8px 12px;
+}
+
+/* One tree row: a horizontal flex line. */
+#jv-root .jv-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  color: var(--jv-fg);
+  white-space: nowrap;
+}
+
+/* 16px indent per level — .jv-children nest one level deep. */
+#jv-root .jv-children {
+  margin-left: 16px;
+}
+
+/* Buttons: minimal reset + hover affordance. */
+#jv-root button {
+  font: inherit;
+  color: inherit;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 3px;
+  padding: 0 4px;
+  cursor: pointer;
+}
+
+#jv-root button:hover {
+  background: rgba(128, 128, 128, 0.15);
+}
+
+#jv-root .jv-toggle {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+}
+
+#jv-root .jv-show-more {
+  display: block;
+  margin: 2px 0;
+  border-color: rgba(128, 128, 128, 0.4);
+}
+
+#jv-root .jv-view-raw {
+  padding: 4px 10px;
+  border-color: rgba(128, 128, 128, 0.4);
+}
+
+/* Syntax colors — anchored on the viewer so host element rules can't win. */
+#jv-root .jv-key {
+  color: var(--jv-key);
+}
+
+#jv-root .jv-node[data-type="string"] .jv-value {
+  color: var(--jv-string);
+}
+
+#jv-root .jv-node[data-type="number"] .jv-value {
+  color: var(--jv-number);
+}
+
+#jv-root .jv-node[data-type="boolean"] .jv-value {
+  color: var(--jv-boolean);
+}
+
+#jv-root .jv-node[data-type="null"] .jv-value {
+  color: var(--jv-null);
+}
+
+/* Actions: hidden until the row is hovered (wired in C6). */
+#jv-root .jv-actions {
+  display: none;
+  margin-left: 8px;
+}
+
+#jv-root .jv-row:hover .jv-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+/* Error card (FR-10) — layout basics. */
+#jv-root .jv-error-card {
+  max-width: 640px;
+  padding: 16px;
+  border: 1px solid rgba(207, 34, 46, 0.45);
+  border-radius: 6px;
+}
+
+#jv-root .jv-error-title {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+
+#jv-root .jv-error-message {
+  margin-bottom: 8px;
+  overflow-wrap: break-word;
+}
+
+#jv-root .jv-error-position {
+  color: var(--jv-null);
+  margin-bottom: 8px;
+}
