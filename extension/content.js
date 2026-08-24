@@ -1,5 +1,6 @@
-// EVChan JSON Viewer — content script (C4: activation gate, tree rendering,
-// error card). FR-1, FR-2, FR-4, FR-8 (DOM side), FR-10, SPECS §5.
+// EVChan JSON Viewer — content script (C5: activation gate, tree rendering,
+// toolbar + view toggle, error card). FR-1, FR-2, FR-4, FR-5, FR-6,
+// FR-8 (DOM side), FR-10, SPECS §5.
 //
 // Plain script (no modules/require), loaded AFTER json-view-core.js, which
 // attaches window.JSONView (manifest js order). A single IIFE holds
@@ -16,6 +17,12 @@
 //          static-prefix console.error (err.message only — never raw
 //          response text, parsed values, or stack traces) and leaves the
 //          UI responsive.
+//   FR-5 — the toolbar re-renders (depth select, Expand all, Collapse
+//          all) are planRender predicates over the CACHED parse — never a
+//          re-parse, never a re-extraction.
+//   FR-6 — the view toggle (tree | error | raw) re-renders from the
+//          cached parse; 'raw' shows the original (Safari) body; the
+//          toolbar stays in all three states.
 //   §5   — all JSON/engine-derived text goes through textContent or
 //          setAttribute only; the HTML-string injection APIs forbidden by
 //          SPECS §5 are used nowhere in this extension.
@@ -34,16 +41,34 @@
   // Closure state (PLANS §1.5):
   //   rawText  — FR-2 raw response text, extracted exactly once.
   //   parsed   — cached parseSafe result; never re-parsed.
-  //   view     — current view: 'tree' | 'error' | 'raw' (C5's toggle reads it).
+  //   view     — current view: 'tree' | 'error' | 'raw'; the FR-6 toggle
+  //              reads it.
   //   nodeData — per-node typed state: .jv-node element →
   //              { segments, value, renderedCount, showMoreBtn }.
+  //   originalBodyDisplay — the original body's inline display, captured at
+  //              entry; 'raw' (and the entry envelope's catch) restore THAT
+  //              value — a host page's inline style is not ours to delete.
   let rawText = '';
   let parsed = null;
   let view = 'tree';
   const nodeData = new WeakMap();
-  // Structural refs to the extension UI, set once by buildRoot.
+  let originalBodyDisplay = '';
+  // Structural refs to the extension UI, set once by buildRoot — held by
+  // reference, never re-queried off the live DOM.
   let rootEl = null;
   let bodyEl = null;
+  // Toolbar controls (SPECS §5 — the brand span precedes these nine):
+  // search input + count + prev/next, depth select, expand-all,
+  // collapse-all, copy, and the view toggle.
+  let searchEl = null;
+  let countEl = null;
+  let prevBtn = null;
+  let nextBtn = null;
+  let depthSelect = null;
+  let expandAllBtn = null;
+  let collapseAllBtn = null;
+  let copyBtn = null;
+  let toggleViewBtn = null;
 
   // --- error handling (FR-4) -------------------------------------------------
 
@@ -142,7 +167,7 @@
       if (row.leaf.truncated) valueEl.classList.add('jv-truncated');
       rowEl.appendChild(valueEl);
     }
-    // Empty in C4; per-node copy actions are wired in C6.
+    // Empty in C5; per-node copy actions are wired in C6.
     const actionsEl = document.createElement('span');
     actionsEl.classList.add('jv-actions');
     rowEl.appendChild(actionsEl);
@@ -255,6 +280,81 @@
     return { added: baseChildren, top };
   }
 
+  // One toolbar button: class + label, both via textContent (the labels are
+  // static strings — never JSON-derived).
+  function toolbarButton(cls, label) {
+    const btn = document.createElement('button');
+    btn.classList.add(cls);
+    btn.textContent = label;
+    return btn;
+  }
+
+  // header.jv-toolbar with the full §5 control set, in order: brand ·
+  // search input + count + ↑/↓ (FR-9 — STRUCTURAL in C5, wired in C6) ·
+  // depth select 1|2|3 (default 3) · Expand all · Collapse all · Copy JSON
+  // (STRUCTURAL in C5, wired in C6) · Show raw ↔ Show tree (FR-6). The
+  // refs land on the closure state; C5 wires only the depth select,
+  // expand-all, collapse-all, and the view toggle — each through its own
+  // safeHandler detail string.
+  function buildToolbar(header) {
+    const brand = document.createElement('span');
+    brand.classList.add('jv-brand');
+    brand.textContent = 'EVChan JSON Viewer';
+    header.appendChild(brand);
+
+    searchEl = document.createElement('input');
+    searchEl.classList.add('jv-search');
+    searchEl.setAttribute('type', 'search');
+    header.appendChild(searchEl);
+
+    countEl = document.createElement('span');
+    countEl.classList.add('jv-search-count');
+    header.appendChild(countEl);
+
+    prevBtn = toolbarButton('jv-search-prev', '↑');
+    header.appendChild(prevBtn);
+    nextBtn = toolbarButton('jv-search-next', '↓');
+    header.appendChild(nextBtn);
+
+    depthSelect = document.createElement('select');
+    depthSelect.classList.add('jv-depth');
+    // The stub has no <option> semantics: set each option's .value property
+    // AND its textContent (in a real browser the two agree).
+    for (const value of ['1', '2', '3']) {
+      const opt = document.createElement('option');
+      opt.value = value;
+      opt.textContent = value;
+      depthSelect.appendChild(opt);
+    }
+    depthSelect.value = String(DEFAULT_DEPTH); // FR-5 — the default depth is 3
+    header.appendChild(depthSelect);
+    depthSelect.addEventListener('change', safeHandler('depth change failed', onDepthChange));
+
+    expandAllBtn = toolbarButton('jv-expand-all', 'Expand all');
+    header.appendChild(expandAllBtn);
+    expandAllBtn.addEventListener('click', safeHandler('expand all failed', onExpandAll));
+
+    collapseAllBtn = toolbarButton('jv-collapse-all', 'Collapse all');
+    header.appendChild(collapseAllBtn);
+    collapseAllBtn.addEventListener('click', safeHandler('collapse all failed', onCollapseAll));
+
+    copyBtn = toolbarButton('jv-copy', 'Copy JSON');
+    header.appendChild(copyBtn);
+
+    toggleViewBtn = toolbarButton('jv-toggle-view', 'Show raw');
+    header.appendChild(toggleViewBtn);
+    toggleViewBtn.addEventListener('click', safeHandler('view toggle failed', onToggleView));
+
+    // FR-5 error state: every control EXCEPT the view toggle is disabled.
+    // The parse result never changes in v1 — the error state is terminal —
+    // so the set is fixed once here, at build time.
+    if (!parsed.ok) {
+      for (const el of [searchEl, prevBtn, nextBtn, depthSelect, expandAllBtn, collapseAllBtn, copyBtn]) {
+        el.setAttribute('disabled', '');
+      }
+    }
+  }
+
   // --- rendering operations (FR-4 / FR-8) -------------------------------------
 
   // Per-container scoped plan: C is the pseudo-root (its row = rows[0],
@@ -294,6 +394,60 @@
     nodeEl.setAttribute('data-collapsed', 'true');
   }
 
+  // .jv-body carries exactly ONE direct child — the root node or the error
+  // card. Clear by INDEX: element.children is a LIVE HTMLCollection in the
+  // browser (no slice/iteration), so only children[0] is read.
+  function clearBody() {
+    while (bodyEl.children[0]) bodyEl.children[0].remove();
+  }
+
+  // Full (re)render of the tree from the CACHED parsed value: one planRender
+  // call with the given expansion predicate, rows[0] as the root node, the
+  // remaining rows appended into the root's children. The predicate encodes
+  // FR-4's default (depth < 3), FR-5's depth select (depth < N), expand-all
+  // (always true), and collapse-all (always false); FR-8's cap + budget are
+  // in force from the first op.
+  //
+  // Detached build, atomic commit: the replacement root is built fully
+  // DETACHED (the plan, the root element, and its child window into the
+  // detached root's own .jv-children — all existing machinery works on a
+  // detached tree, see expandNode). clearBody + appendChild are the ONLY
+  // live-DOM touches, so a throw mid-build leaves the PREVIOUS tree
+  // exactly as it was.
+  function renderTree(expanded) {
+    const plan = window.JSONView.planRender(parsed.value, {
+      expanded,
+      renderedCount: new Map(),
+      budget: BUDGET,
+      cap: CAP,
+    });
+    const rootNode = createNodeElement(plan.rows[0], [], parsed.value);
+    const childRows = plan.rows.slice(1);
+    if (childRows.length > 0) {
+      const rootRec = nodeData.get(rootNode);
+      const rootChildren = childrenOf(rootNode);
+      rootRec.renderedCount += appendNodeRows(rootChildren, childRows, [], parsed.value).added;
+      syncShowMore(rootChildren, rootNode, rootRec);
+    }
+    // Commit — the only live-DOM touches of the whole operation.
+    clearBody();
+    bodyEl.appendChild(rootNode);
+  }
+
+  // The .jv-body content for the cached parse result: the default-depth
+  // tree (FR-4) or the FR-10 error card. Re-render only — never a re-parse
+  // (FR-3) and never a re-read of the body (FR-2).
+  function renderBody() {
+    if (parsed.ok) {
+      // FR-4 default: rows through depth 3 (depth-3 containers present but
+      // collapsed) — the state the depth select's default ('3') maps to.
+      renderTree((path, depth) => depth < DEFAULT_DEPTH);
+    } else {
+      clearBody();
+      bodyEl.appendChild(buildErrorCard(parsed.error));
+    }
+  }
+
   // --- user-gesture handlers ---------------------------------------------------
 
   function onToggle(nodeEl) {
@@ -327,13 +481,63 @@
     syncShowMore(childrenEl, nodeEl, rec);
   }
 
-  // FR-6, C4 direction only ('Show tree' lands in C5): the raw view shows
-  // the original (Safari) body again; the toolbar stays.
-  function onShowRaw() {
+  // --- FR-5 toolbar re-renders ---------------------------------------------------
+
+  // Depth N: nodes at depth < N expanded — rows through depth N, with
+  // depth-N nodes present but collapsed (spec delta 3b). The guard covers
+  // the error state, where the select is disabled: the stub cannot emulate
+  // 'disabled' (a disabled select can still dispatch there), in a real
+  // browser the guard is harmless.
+  function onDepthChange() {
+    if (!parsed.ok) return;
+    renderTree((path, depth) => depth < Number(depthSelect.value));
+  }
+
+  // FR-5: every node expanded (subject to the FR-8 cap/budget).
+  function onExpandAll() {
+    if (!parsed.ok) return;
+    renderTree(() => true);
+  }
+
+  // FR-5: the root row stays visible, everything else collapsed.
+  function onCollapseAll() {
+    if (!parsed.ok) return;
+    renderTree(() => false);
+  }
+
+  // --- FR-6 view state machine (tree | error | raw) ----------------------------
+
+  // The raw view shows the original (Safari) body again; the toolbar stays.
+  // Both entry points — the toolbar toggle and the error card's View raw —
+  // funnel here, so the toolbar label always stays in sync.
+  function showRaw() {
     rootEl.setAttribute('data-state', 'raw');
     view = 'raw';
-    document.body.style.display = '';
-    bodyEl.style.display = 'none';
+    // Restore the body's ORIGINAL inline display (captured at entry) — do
+    // not delete the declaration; a host page's inline style is not ours to
+    // erase.
+    document.body.style.display = originalBodyDisplay;
+    bodyEl.style.display = 'none'; // hide the extension's own body
+    toggleViewBtn.textContent = 'Show tree';
+  }
+
+  // Back to the extension view, re-rendered in the DEFAULT state (FR-6,
+  // convention 1.8(5)) from the CACHED parsed value — never a re-parse,
+  // never a re-read of the body — or the error card when parsing failed
+  // (the state is terminal in v1).
+  function showTree() {
+    const state = parsed.ok ? 'tree' : 'error';
+    rootEl.setAttribute('data-state', state);
+    view = state;
+    depthSelect.value = String(DEFAULT_DEPTH); // 1.8(5) — the select mirrors the default re-render
+    renderBody();
+    document.body.style.display = 'none';
+    toggleViewBtn.textContent = 'Show raw';
+  }
+
+  function onToggleView() {
+    if (view === 'raw') showTree();
+    else showRaw();
   }
 
   // --- entry (FR-1 gate, FR-2 extraction, FR-4 envelope, FR-10 card) -----------
@@ -364,16 +568,16 @@
     const viewRaw = document.createElement('button');
     viewRaw.classList.add('jv-view-raw');
     viewRaw.textContent = 'View raw';
-    viewRaw.addEventListener('click', safeHandler('view raw failed', onShowRaw));
+    viewRaw.addEventListener('click', safeHandler('view raw failed', showRaw));
     card.appendChild(viewRaw);
 
     return card;
   }
 
   // The whole UI, built DETACHED: #jv-root[data-state] > header.jv-toolbar
-  // (brand only — the toolbar controls land in C5) + main.jv-body (the root
-  // tree node, or the error card). Only attached by the entry — and only
-  // then is the original body hidden (FR-4).
+  // (the full §5 control set) + main.jv-body (the root tree node, or the
+  // error card). Only attached by the entry — and only then is the original
+  // body hidden (FR-4).
   function buildRoot() {
     rootEl = document.createElement('div');
     rootEl.setAttribute('id', 'jv-root');
@@ -381,38 +585,14 @@
 
     const header = document.createElement('header');
     header.classList.add('jv-toolbar');
-    const brand = document.createElement('span');
-    brand.classList.add('jv-brand');
-    brand.textContent = 'EVChan JSON Viewer';
-    header.appendChild(brand);
+    buildToolbar(header);
     rootEl.appendChild(header);
 
     bodyEl = document.createElement('main');
     bodyEl.classList.add('jv-body');
     rootEl.appendChild(bodyEl);
 
-    if (parsed.ok) {
-      // FR-4 default: rows through depth 3 (depth-3 containers present but
-      // collapsed), FR-8 cap + budget in force from the first op.
-      const plan = window.JSONView.planRender(parsed.value, {
-        expanded: (path, depth) => depth < DEFAULT_DEPTH,
-        renderedCount: new Map(),
-        budget: BUDGET,
-        cap: CAP,
-      });
-      const rootRow = plan.rows[0];
-      const rootNode = createNodeElement(rootRow, [], parsed.value);
-      bodyEl.appendChild(rootNode);
-      const childRows = plan.rows.slice(1);
-      if (childRows.length > 0) {
-        const rootRec = nodeData.get(rootNode);
-        const rootChildren = childrenOf(rootNode);
-        rootRec.renderedCount += appendNodeRows(rootChildren, childRows, [], parsed.value).added;
-        syncShowMore(rootChildren, rootNode, rootRec);
-      }
-    } else {
-      bodyEl.appendChild(buildErrorCard(parsed.error));
-    }
+    renderBody();
     return rootEl;
   }
 
@@ -427,6 +607,9 @@
       return;
     }
     try {
+      // Capture BEFORE hiding: the `|| ''` because the stub's unset
+      // property is undefined while a real browser reports ''.
+      originalBodyDisplay = document.body.style.display || '';
       rawText = document.body.textContent; // FR-2 — the one and only read
       parsed = window.JSONView.parseSafe(rawText);
       view = parsed.ok ? 'tree' : 'error';
@@ -436,7 +619,7 @@
       // The owned reference, not a page-wide query (on a hostile page the
       // selector could resolve to a host element); guard both cleanups.
       if (rootEl && rootEl.parentNode) rootEl.remove();
-      if (document.body) document.body.style.display = '';
+      if (document.body) document.body.style.display = originalBodyDisplay;
       logError('failed to activate', err);
     }
   }

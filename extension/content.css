@@ -1,9 +1,8 @@
-/* EVChan JSON Viewer — baseline stylesheet (C4).
+/* EVChan JSON Viewer — full stylesheet (C5).
  *
- * Full styling is a later group (C5). Everything is scoped under #jv-root:
- * nothing leaks into the host page, and the #jv-root anchor gives the
- * viewer's selectors enough specificity that host CSS cannot easily break
- * it. No CSS content/attr() anywhere — no JSON-derived value ever reaches
+ * Everything is scoped under #jv-root: nothing leaks into the host page,
+ * and the #jv-root anchor gives the viewer's selectors enough specificity
+ * that host CSS cannot easily break it. No JSON-derived value ever reaches
  * a CSS property (SPECS §5).
  */
 
@@ -17,6 +16,11 @@
   --jv-boolean: #bc4c00;
   --jv-null: #6e7781;
   --jv-match: #fff8c5;
+  --jv-match-active: #ffe882;
+  --jv-border: rgba(128, 128, 128, 0.35);
+  --jv-error: #cf222e;
+  --jv-error-border: rgba(207, 34, 46, 0.45);
+  --jv-error-bg: rgba(207, 34, 46, 0.05);
 
   /* Fixed viewport overlay; sibling of the (hidden) original body. */
   position: fixed;
@@ -32,9 +36,8 @@
   line-height: 1.5;
 }
 
-/* raw state (C4 direction only — the 'Show tree' button lands in C5):
-   the overlay must not cover or intercept the restored original body;
-   the toolbar stays (FR-6). */
+/* raw state (FR-6): the overlay must not cover or intercept the restored
+   original body; the toolbar stays. */
 #jv-root[data-state="raw"] {
   background: transparent;
   pointer-events: none;
@@ -61,25 +64,82 @@
     --jv-boolean: #ffa657;
     --jv-null: #8b949e;
     --jv-match: #57410a;
+    --jv-match-active: #7a5e0e;
+    --jv-border: rgba(139, 148, 158, 0.4);
+    --jv-error: #f85149;
+    --jv-error-border: rgba(248, 81, 73, 0.45);
+    --jv-error-bg: rgba(248, 81, 73, 0.08);
   }
 }
 
-/* Toolbar — sticky skeleton; only the brand in C4 (controls land in C5). */
+/* Toolbar — sticky; brand plus the full FR-5 control set. */
 #jv-root .jv-toolbar {
   position: sticky;
   top: 0;
   z-index: 1;
   flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
   padding: 6px 12px;
   background: var(--jv-bg);
-  border-bottom: 1px solid rgba(128, 128, 128, 0.35);
+  border-bottom: 1px solid var(--jv-border);
 }
 
 #jv-root .jv-brand {
   font-weight: 600;
+  white-space: nowrap;
+}
+
+/* Form controls: a full reset, with the #jv-root id compounded on the SAME
+   element (#jv-root#jv-root — specificity (2,1,0), the standard double-id
+   boost; a descendant-doubled id could never match, the element is not its
+   own ancestor) — host pages restyle input/select aggressively, so they get
+   extra specificity. */
+#jv-root#jv-root .jv-search {
+  width: 180px;
+  padding: 2px 8px;
+  font: inherit;
+  color: var(--jv-fg);
+  background: var(--jv-bg);
+  border: 1px solid var(--jv-border);
+  border-radius: 4px;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+#jv-root .jv-search::placeholder {
+  color: var(--jv-null);
+  opacity: 1; /* Safari dims placeholders with a fixed UA color; ours is muted already */
+}
+
+#jv-root#jv-root .jv-depth {
+  padding: 2px 4px;
+  font: inherit;
+  color: var(--jv-fg);
+  background: var(--jv-bg);
+  border: 1px solid var(--jv-border);
+  border-radius: 4px;
+}
+
+/* A visible keyboard focus for the restyled controls. */
+#jv-root .jv-search:focus,
+#jv-root .jv-depth:focus {
+  outline: 2px solid var(--jv-key);
+  outline-offset: 1px;
+}
+
+#jv-root .jv-search-count {
+  color: var(--jv-null);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+/* Toolbar buttons: a visible border, so they read as buttons. */
+#jv-root .jv-toolbar button {
+  padding: 2px 8px;
+  border-color: var(--jv-border);
   white-space: nowrap;
 }
 
@@ -94,8 +154,21 @@
   display: flex;
   align-items: baseline;
   gap: 4px;
+  border-radius: 3px;
   color: var(--jv-fg);
   white-space: nowrap;
+}
+
+/* Search highlights (FR-9 — the DOM wiring lands in C6; the styles are
+   ready now). The active rule comes last so it wins the tie over
+   .jv-match when both classes sit on one row. */
+#jv-root .jv-row.jv-match {
+  background: var(--jv-match);
+}
+
+#jv-root .jv-row.jv-match-active {
+  background: var(--jv-match-active);
+  outline: 1px solid var(--jv-key);
 }
 
 /* 16px indent per level — .jv-children nest one level deep. */
@@ -118,27 +191,49 @@
   background: rgba(128, 128, 128, 0.15);
 }
 
+/* Disabled controls (FR-5 error state): dimmed, and no hover background. */
+#jv-root button:disabled,
+#jv-root input:disabled,
+#jv-root select:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+#jv-root button:disabled:hover {
+  background: transparent;
+}
+
+/* Toggle caret: a right-pointing triangle drawn directly on the button —
+   a solid box clipped to a triangle (a ::before pseudo would need the
+   CSS content property, which is off-limits for this stylesheet). It
+   rotates 90deg to point down when the node is expanded; the 16x16
+   button stays the full click target either way. */
 #jv-root .jv-toggle {
   flex: 0 0 auto;
   width: 16px;
   height: 16px;
   padding: 0;
+  background: var(--jv-null);
+  -webkit-clip-path: polygon(35% 20%, 80% 50%, 35% 80%);
+  clip-path: polygon(35% 20%, 80% 50%, 35% 80%);
+  transition: transform 120ms ease, background-color 120ms ease;
 }
 
-#jv-root .jv-show-more {
-  display: block;
-  margin: 2px 0;
-  border-color: rgba(128, 128, 128, 0.4);
+#jv-root .jv-toggle:hover {
+  background: var(--jv-fg);
 }
 
-#jv-root .jv-view-raw {
-  padding: 4px 10px;
-  border-color: rgba(128, 128, 128, 0.4);
+#jv-root .jv-node[data-collapsed="false"] .jv-toggle {
+  transform: rotate(90deg);
 }
 
 /* Syntax colors — anchored on the viewer so host element rules can't win. */
 #jv-root .jv-key {
   color: var(--jv-key);
+}
+
+#jv-root .jv-summary {
+  color: var(--jv-null);
 }
 
 #jv-root .jv-node[data-type="string"] .jv-value {
@@ -157,6 +252,16 @@
   color: var(--jv-null);
 }
 
+/* Show more (FR-8) — the between-batches row button. */
+#jv-root .jv-show-more {
+  display: block;
+  margin: 2px 0;
+  padding: 1px 6px;
+  border-color: var(--jv-border);
+  font-size: 12px;
+  color: var(--jv-null);
+}
+
 /* Actions: hidden until the row is hovered (wired in C6). */
 #jv-root .jv-actions {
   display: none;
@@ -168,16 +273,19 @@
   gap: 6px;
 }
 
-/* Error card (FR-10) — layout basics. */
+/* Error card (FR-10): border/background via the error tokens so both
+   modes get the matching red (the title already used var(--jv-error)). */
 #jv-root .jv-error-card {
   max-width: 640px;
   padding: 16px;
-  border: 1px solid rgba(207, 34, 46, 0.45);
+  border: 1px solid var(--jv-error-border);
   border-radius: 6px;
+  background: var(--jv-error-bg);
 }
 
 #jv-root .jv-error-title {
   font-weight: 600;
+  color: var(--jv-error);
   margin-bottom: 8px;
 }
 
@@ -188,5 +296,11 @@
 
 #jv-root .jv-error-position {
   color: var(--jv-null);
-  margin-bottom: 8px;
+  margin-bottom: 12px;
+}
+
+#jv-root .jv-view-raw {
+  margin-top: 4px;
+  padding: 4px 10px;
+  border-color: var(--jv-border);
 }
