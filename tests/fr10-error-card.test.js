@@ -88,7 +88,7 @@ test('[FR-10] null position: no .jv-error-position element', () => {
   }, failingCore({ message: 'synthetic failure', position: null }));
 });
 
-test('[FR-10] card structure + View raw: click → raw state, body visible, .jv-body hidden', () => {
+test('[FR-10] card structure + View raw: click → raw state, body visible, .jv-body carries no inline display (CSS-owned)', () => {
   load('{"a": ', (w) => {
     assert.ok(w.document.querySelector('.jv-body .jv-error-card'), 'error card must be inside main.jv-body');
     const title = w.document.querySelector('.jv-error-title');
@@ -102,7 +102,11 @@ test('[FR-10] card structure + View raw: click → raw state, body visible, .jv-
     assert.ok(!w.document.body.style.display, 'original body visible in raw state');
     const body = w.document.querySelector('.jv-body');
     assert.ok(body, '.jv-body must still exist in raw state');
-    assert.equal(body.style.display, 'none', '.jv-body hidden in raw state');
+    assert.equal(
+      body.style.display,
+      undefined,
+      '.jv-body carries NO inline display — its raw-state hiding is CSS under [data-state="raw"]; the content script never writes its inline display (FR-6 v0.6)',
+    );
   }, failingCore({ message: 'synthetic failure', position: null }));
 });
 

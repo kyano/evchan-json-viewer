@@ -4,10 +4,10 @@
 
 | | |
 |---|---|
-| Version | 0.5 |
+| Version | 0.6 |
 | Date | 2026-08-22 |
 | State | Validated: owner review + R4 dual review (general + security-reviewer, 2025-08-22); all 32 findings dispositioned (accepted, none rejected) |
-| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). |
+| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). v0.6 (2026-08-22, owner-validated after the first Safari manual test of C5): FR-6 raw view corrected — (a) the raw-state `.jv-body` hiding is CSS-only under `data-state="raw"` (the content script never writes `.jv-body`'s inline display — the JS-side write desynced from the CSS state and blanked the tree view on return to it); (b) the raw state offsets the original body below the toolbar via a captured/restored inline `padding-top` set to the toolbar's measured height (the `pointer-events` pass-through alone still left the fixed toolbar strip occluding the top of the restored document), and `#jv-root` is a top strip (toolbar height only) in `raw` state. |
 
 ## 1. Product
 
@@ -136,13 +136,23 @@ consistently after each.
 ### FR-6 · Show raw
 
 - *Show raw*: the tree body is hidden, the original (Safari) body is
-  un-hidden; the toolbar stays and the button reads *Show tree*.
+  un-hidden; the toolbar stays and the button reads *Show tree*. The
+  restored body is offset below the toolbar: the content script sets the
+  body's inline `padding-top` to the toolbar's current height (the original
+  value is captured at entry and restored on exit, as with the body's
+  `display`), so the toolbar never covers raw content.
+- The extension's `.jv-body` is hidden in `raw` state by CSS alone, keyed
+  on `data-state="raw"`; the content script never writes `.jv-body`'s
+  inline display — state-dependent visibility is owned by one layer, so the
+  tree view can never be left hidden by a desynced inline write.
 - No re-parse: the parsed value is cached in the content script.
 - *Show tree*: the tree is re-rendered from the cached value with the default
-  state (depth 3, no search active).
+  state (depth 3, no search active); the body's `padding-top` returns to the
+  captured original.
 
-**Accepts:** manual — the raw view shows the original content exactly;
-toggling back and forth works without reload.
+**Accepts:** manual — the raw view shows the original content exactly
+(nothing occluded by the toolbar); toggling back and forth works without
+reload and the tree view is never left hidden.
 
 ### FR-7 · Leaf display
 
@@ -397,7 +407,10 @@ Rules:
   (e.g. a WeakMap) for copy actions. `data-type` ∈
   `object|array|string|number|boolean|null`; `data-collapsed` = `true|false`.
 - The original body is preserved and hidden (`display:none`) in
-  `tree`/`error` states; `raw` state un-hides it and hides `.jv-body`.
+  `tree`/`error` states; `raw` state un-hides it — offset below the toolbar
+  per FR-6 — and hides `.jv-body` via CSS under
+  `#jv-root[data-state="raw"]`; in `raw` state `#jv-root` is a top strip
+  (toolbar height only), not the full-viewport overlay.
 - Search classes on `.jv-row`: `.jv-match`, `.jv-match-active`.
 - All JSON-derived or engine-derived text — keys, values, summaries, paths,
   `error.message`, line/column, match count, *Show more* labels — is set only

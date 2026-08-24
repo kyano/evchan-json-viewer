@@ -18,6 +18,8 @@
 //     during the flush) and clears them.
 //   - scrollIntoView() records the element: on the creating window's scrollLog
 //     array, or the module-level scrollLog export for bare createElement() els.
+//   - getBoundingClientRect() reads el._rect ({ width, height }, default
+//     zero) — tests set _rect to simulate a measured layout.
 
 'use strict';
 
@@ -143,6 +145,10 @@ function makeEl(win, tagName) {
   };
   el.click = () => el.dispatch('click');
   el.scrollIntoView = () => { (win ? win.scrollLog : moduleScrollLog).push(el); };
+  el.getBoundingClientRect = () => {
+    const r = el._rect || { width: 0, height: 0 };
+    return { top: 0, left: 0, right: r.width, bottom: r.height, width: r.width, height: r.height };
+  };
   el.querySelectorAll = (sel) => selectAll(eachDescendant(el, false), el, sel);
   el.querySelector = (sel) => el.querySelectorAll(sel)[0] || null;
   return el;

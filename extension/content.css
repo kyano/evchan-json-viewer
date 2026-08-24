@@ -36,14 +36,24 @@
   line-height: 1.5;
 }
 
-/* raw state (FR-6): the overlay must not cover or intercept the restored
-   original body; the toolbar stays. */
+/* raw state (FR-6, v0.6): the toolbar stays, but the overlay must neither
+   intercept the restored original body (pointer-events pass-through) NOR
+   cover it: the .jv-body is hidden by CSS HERE, keyed on
+   data-state="raw" (the content script never writes its inline display),
+   the root collapses to the toolbar strip (bottom: auto; height: auto),
+   and the content script offsets the original body below the toolbar via
+   a captured/restored inline padding-top (showRaw/showTree). */
 #jv-root[data-state="raw"] {
+  bottom: auto;
+  height: auto;
   background: transparent;
   pointer-events: none;
 }
 #jv-root[data-state="raw"] .jv-toolbar {
   pointer-events: auto;
+}
+#jv-root[data-state="raw"] .jv-body {
+  display: none;
 }
 
 /* Box-sizing reset for the viewer and everything under it. */

@@ -244,14 +244,18 @@ test('[FR-5] depth change: a FAILING re-render keeps the PREVIOUS tree (detached
 
 // --- FR-6: view toggle --------------------------------------------------------
 
-test('[FR-6] \'Show raw\' click: data-state raw, original body visible, .jv-body hidden, button becomes \'Show tree\'', () => {
+test('[FR-6] \'Show raw\' click: data-state raw, original body visible, .jv-body carries no inline display (CSS-owned), button becomes \'Show tree\'', () => {
   load('{"a":1}', (w) => {
     const toggle = w.document.querySelector('button.jv-toggle-view');
     assert.ok(toggle, 'button.jv-toggle-view must exist');
     toggle.click();
     assert.equal(w.document.querySelector('#jv-root').getAttribute('data-state'), 'raw');
     assert.equal(w.document.body.style.display, '', 'raw state un-hides the original body');
-    assert.equal(w.document.querySelector('.jv-body').style.display, 'none', 'raw state hides .jv-body');
+    assert.equal(
+      w.document.querySelector('.jv-body').style.display,
+      undefined,
+      '.jv-body carries NO inline display — its raw-state hiding is CSS under [data-state="raw"]; the content script never writes its inline display',
+    );
     assert.equal(w.document.querySelector('button.jv-toggle-view').textContent, 'Show tree');
   });
 });
@@ -295,7 +299,11 @@ test('[FR-6] error state: \'View raw\' (card path) → raw with the toolbar labe
     viewRaw.click(); // → raw — the CARD path, not the toolbar toggle
     assert.equal(w.document.querySelector('#jv-root').getAttribute('data-state'), 'raw');
     assert.equal(w.document.body.style.display, '', 'raw state un-hides the original body');
-    assert.equal(w.document.querySelector('.jv-body').style.display, 'none', 'raw state hides .jv-body');
+    assert.equal(
+      w.document.querySelector('.jv-body').style.display,
+      undefined,
+      '.jv-body carries NO inline display — its raw-state hiding is CSS under [data-state="raw"]; the content script never writes its inline display',
+    );
     assert.equal(
       w.document.querySelector('button.jv-toggle-view').textContent,
       'Show tree',
@@ -321,6 +329,90 @@ test('[FR-6] \'Show raw\' restores the body\'s ORIGINAL inline display — it do
     // Preset BEFORE the content script runs: the stub's body.style is a
     // plain object, so this is the body's "original" inline display.
     w.document.body.style.display = 'flex';
+  });
+});
+
+test('[FR-6] raw → tree round-trip: .jv-body never left inline-hidden and the DEFAULT tree re-renders (blank-page regression)', () => {
+  load('{"a":{"b":{"c":{"d":"x"}}}}', (w) => {
+    const toggle = w.document.querySelector('button.jv-toggle-view');
+    assert.ok(toggle, 'button.jv-toggle-view must exist');
+    toggle.click(); // → raw
+    toggle.click(); // → tree
+    assert.equal(w.document.querySelector('#jv-root').getAttribute('data-state'), 'tree');
+    assert.equal(
+      w.document.querySelector('.jv-body').style.display,
+      undefined,
+      '.jv-body carries NO inline display after the round-trip — the old inline "none" written by showRaw used to survive into tree state and blank the page',
+    );
+    // The re-rendered DEFAULT tree (FR-4) must actually be present — the
+    // blank-page bug hid a perfectly good tree behind a stale inline style.
+    const nodes = w.document.querySelectorAll('.jv-node');
+    for (const d of [1, 2, 3]) {
+      assert.ok(nodes.some((n) => depth(n) === d), `re-rendered default tree has rows at depth ${d}`);
+    }
+    for (const n of nodes.filter((x) => depth(x) === 3)) {
+      assert.equal(n.getAttribute('data-collapsed'), 'true', 'default re-render: depth-3 nodes present but collapsed (delta 3b)');
+    }
+  });
+});
+
+test('[FR-6] error state: raw → \'Show tree\' keeps the error card present, .jv-body has no inline display', () => {
+  load('{"broken": [1, 2,', (w) => {
+    w.document.querySelector('.jv-view-raw').click(); // → raw (the CARD path)
+    w.document.querySelector('button.jv-toggle-view').click(); // → error
+    assert.equal(w.document.querySelector('#jv-root').getAttribute('data-state'), 'error');
+    assert.ok(w.document.querySelector('.jv-body .jv-error-card'), 'the error card comes back in .jv-body');
+    assert.equal(
+      w.document.querySelector('.jv-body').style.display,
+      undefined,
+      '.jv-body carries NO inline display after the error-state round-trip either',
+    );
+  });
+});
+
+test('[FR-6] \'Show raw\' offsets the original body below the toolbar: body padding-top set to the toolbar\'s measured height', () => {
+  load('{"a":1}', (w) => {
+    const toolbar = w.document.querySelector('header.jv-toolbar');
+    assert.ok(toolbar, 'header.jv-toolbar must exist');
+    toolbar._rect = { width: 800, height: 37 }; // simulated measured layout
+    w.document.querySelector('button.jv-toggle-view').click(); // → raw
+    assert.equal(
+      w.document.body.style.paddingTop,
+      '37px',
+      'raw state: the body is offset below the toolbar by its MEASURED height (a wrapped toolbar on a narrow viewport is handled)',
+    );
+  });
+});
+
+test('[FR-6] \'Show tree\' restores the body\'s ORIGINAL padding-top — a preset value survives the round-trip', () => {
+  load('{"a":1}', (w) => {
+    const toolbar = w.document.querySelector('header.jv-toolbar');
+    assert.ok(toolbar, 'header.jv-toolbar must exist');
+    toolbar._rect = { width: 800, height: 37 };
+    const toggle = w.document.querySelector('button.jv-toggle-view');
+    assert.ok(toggle, 'button.jv-toggle-view must exist');
+    toggle.click(); // → raw
+    assert.equal(w.document.body.style.paddingTop, '37px', 'raw state: padding-top is the toolbar\'s measured height');
+    toggle.click(); // → tree
+    assert.equal(w.document.body.style.paddingTop, '8px', 'tree state: the body\'s ORIGINAL padding-top is restored, not deleted');
+  }, undefined, (w) => {
+    // Preset BEFORE the content script runs: the body's "original" inline
+    // padding-top (the stub's style is a plain object).
+    w.document.body.style.paddingTop = '8px';
+  });
+});
+
+test('[FR-6] \'Show tree\' restores the body\'s ORIGINAL padding-top — the default (empty) case', () => {
+  load('{"a":1}', (w) => {
+    const toolbar = w.document.querySelector('header.jv-toolbar');
+    assert.ok(toolbar, 'header.jv-toolbar must exist');
+    toolbar._rect = { width: 800, height: 37 };
+    const toggle = w.document.querySelector('button.jv-toggle-view');
+    assert.ok(toggle, 'button.jv-toggle-view must exist');
+    toggle.click(); // → raw
+    assert.equal(w.document.body.style.paddingTop, '37px', 'raw state: padding-top is the toolbar\'s measured height');
+    toggle.click(); // → tree
+    assert.equal(w.document.body.style.paddingTop, '', 'tree state: the padding-top returns to the captured original (empty)');
   });
 });
 

@@ -21,8 +21,12 @@
 //          all) are planRender predicates over the CACHED parse — never a
 //          re-parse, never a re-extraction.
 //   FR-6 — the view toggle (tree | error | raw) re-renders from the
-//          cached parse; 'raw' shows the original (Safari) body; the
-//          toolbar stays in all three states.
+//          cached parse; the toolbar stays in all three states. 'raw'
+//          shows the original (Safari) body offset below the toolbar: the
+//          body's padding-top is set to the toolbar's measured height and
+//          restored to the captured original on exit; the .jv-body
+//          visibility in raw state is CSS-owned under data-state="raw"
+//          (the script never writes its inline display).
 //   §5   — all JSON/engine-derived text goes through textContent or
 //          setAttribute only; the HTML-string injection APIs forbidden by
 //          SPECS §5 are used nowhere in this extension.
@@ -48,15 +52,22 @@
   //   originalBodyDisplay — the original body's inline display, captured at
   //              entry; 'raw' (and the entry envelope's catch) restore THAT
   //              value — a host page's inline style is not ours to delete.
+  //   originalBodyPaddingTop — the original body's inline padding-top,
+  //              captured at entry; showRaw offsets it by the toolbar's
+  //              measured height and showTree restores THAT value (FR-6).
   let rawText = '';
   let parsed = null;
   let view = 'tree';
   const nodeData = new WeakMap();
   let originalBodyDisplay = '';
+  let originalBodyPaddingTop = '';
   // Structural refs to the extension UI, set once by buildRoot — held by
   // reference, never re-queried off the live DOM.
   let rootEl = null;
   let bodyEl = null;
+  // The header.jv-toolbar element itself (FR-6's raw offset measures its
+  // height); set once by buildToolbar.
+  let toolbarEl = null;
   // Toolbar controls (SPECS §5 — the brand span precedes these nine):
   // search input + count + prev/next, depth select, expand-all,
   // collapse-all, copy, and the view toggle.
@@ -297,6 +308,7 @@
   // expand-all, collapse-all, and the view toggle — each through its own
   // safeHandler detail string.
   function buildToolbar(header) {
+    toolbarEl = header; // FR-6 — the raw offset measures the toolbar's height
     const brand = document.createElement('span');
     brand.classList.add('jv-brand');
     brand.textContent = 'EVChan JSON Viewer';
@@ -507,9 +519,10 @@
 
   // --- FR-6 view state machine (tree | error | raw) ----------------------------
 
-  // The raw view shows the original (Safari) body again; the toolbar stays.
-  // Both entry points — the toolbar toggle and the error card's View raw —
-  // funnel here, so the toolbar label always stays in sync.
+  // The raw view shows the original (Safari) body again, offset below the
+  // toolbar (FR-6 v0.6); the toolbar stays. Both entry points — the
+  // toolbar toggle and the error card's View raw — funnel here, so the
+  // toolbar label always stays in sync.
   function showRaw() {
     rootEl.setAttribute('data-state', 'raw');
     view = 'raw';
@@ -517,14 +530,21 @@
     // not delete the declaration; a host page's inline style is not ours to
     // erase.
     document.body.style.display = originalBodyDisplay;
-    bodyEl.style.display = 'none'; // hide the extension's own body
+    // FR-6 (v0.6): offset the restored body below the viewport-pinned
+    // toolbar. MEASURED, so a wrapped toolbar (narrow viewport) is
+    // handled; the original value was captured at entry and showTree
+    // restores it. The .jv-body hiding is CSS-only, keyed on
+    // data-state="raw" — no inline display write here (that desync is the
+    // bug this fixes).
+    document.body.style.paddingTop = toolbarEl.getBoundingClientRect().height + 'px';
     toggleViewBtn.textContent = 'Show tree';
   }
 
   // Back to the extension view, re-rendered in the DEFAULT state (FR-6,
   // convention 1.8(5)) from the CACHED parsed value — never a re-parse,
   // never a re-read of the body — or the error card when parsing failed
-  // (the state is terminal in v1).
+  // (the state is terminal in v1). The body's padding-top returns to its
+  // captured original, undoing showRaw's toolbar offset.
   function showTree() {
     const state = parsed.ok ? 'tree' : 'error';
     rootEl.setAttribute('data-state', state);
@@ -532,6 +552,10 @@
     depthSelect.value = String(DEFAULT_DEPTH); // 1.8(5) — the select mirrors the default re-render
     renderBody();
     document.body.style.display = 'none';
+    // FR-6 (v0.6): mirror of showRaw's offset — restore the body's
+    // ORIGINAL inline padding-top (captured at entry); a host page's
+    // inline style is not ours to erase.
+    document.body.style.paddingTop = originalBodyPaddingTop;
     toggleViewBtn.textContent = 'Show raw';
   }
 
@@ -610,6 +634,7 @@
       // Capture BEFORE hiding: the `|| ''` because the stub's unset
       // property is undefined while a real browser reports ''.
       originalBodyDisplay = document.body.style.display || '';
+      originalBodyPaddingTop = document.body.style.paddingTop || '';
       rawText = document.body.textContent; // FR-2 — the one and only read
       parsed = window.JSONView.parseSafe(rawText);
       view = parsed.ok ? 'tree' : 'error';
