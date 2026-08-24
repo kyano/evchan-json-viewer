@@ -1,0 +1,36 @@
+{
+  "_links": {
+    "self": { "href": "https://evchan.example/feed/1" },
+    "next": { "href": "https://evchan.example/feed/2" },
+    "prev": { "href": "https://evchan.example/feed/0" }
+  },
+  "title": "EVChan fixture feed — page 1",
+  "_embedded": {
+    "posts": [
+      {
+        "id": 1,
+        "title": "First post",
+        "read": false,
+        "score": 4.5,
+        "tags": ["json"],
+        "_links": { "self": { "href": "https://evchan.example/posts/1" } }
+      },
+      {
+        "id": 2,
+        "title": "Second post",
+        "read": true,
+        "score": -1.25,
+        "tags": [],
+        "_links": { "self": { "href": "https://evchan.example/posts/2" } }
+      },
+      {
+        "id": 3,
+        "title": "Third post — café",
+        "read": null,
+        "score": 0,
+        "tags": ["日本語"],
+        "_links": { "self": { "href": "https://evchan.example/posts/3" } }
+      }
+    ]
+  }
+}

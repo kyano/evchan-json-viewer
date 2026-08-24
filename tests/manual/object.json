@@ -1,0 +1,37 @@
+{
+  "1": "integer-like key",
+  "10": 10,
+  "title": "EVChan JSON Viewer — manual fixture",
+  "count": 42,
+  "ratio": 3.14159,
+  "offset": -17,
+  "active": true,
+  "deleted": null,
+  "unicode": "café — 日本語",
+  "long": "Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dolor sit amet, consectetur adipiscing elit. Lorem ipsum dol",
+  "empty": {},
+  "items": [],
+  "a b": "key with a space",
+  "meta": {
+    "user": {
+      "profile": {
+        "tags": [
+          "json",
+          "viewer",
+          "fixture"
+        ],
+        "scores": {
+          "1": 1,
+          "2": 2,
+          "3": 3
+        },
+        "note": "level-4 container"
+      }
+    },
+    "links": [
+      {
+        "href": "https://evchan.example/feed/1"
+      }
+    ]
+  }
+}
