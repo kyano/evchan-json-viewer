@@ -1,7 +1,7 @@
 // EVChan JSON Viewer — content script (C6: activation gate, tree rendering,
 // toolbar + view toggle, error card, search UI, per-node + Copy JSON
-// actions). FR-1, FR-2, FR-4, FR-5, FR-6, FR-8 (DOM side), FR-9, FR-10,
-// FR-11, SPECS §5.
+// actions). FR-1, FR-2, FR-4, FR-5, FR-6, FR-7, FR-8 (DOM side), FR-9,
+// FR-10, FR-11, SPECS §5.
 //
 // Plain script (no modules/require), loaded AFTER json-view-core.js, which
 // attaches window.JSONView (manifest js order). A single IIFE holds
@@ -155,6 +155,17 @@
     return plan.rows.slice(1);
   }
 
+  // FR-7: toggle a truncated leaf's .jv-value between the truncated
+  // display (leaf.text) and the quoted full text. State is DERIVED from
+  // the DOM — the element shows one of exactly those two forms — so no
+  // per-node flag is needed. The full form is the core's leaf.full (the
+  // original string) wrapped in quotes; the text goes through
+  // textContent only (§5).
+  function toggleLeafText(valueEl, leaf) {
+    const fullText = `"${leaf.full}"`;
+    valueEl.textContent = valueEl.textContent === fullText ? leaf.text : fullText;
+  }
+
   // --- DOM building (SPECS §5) ------------------------------------------------
 
   // One .jv-node element for a planRender row, plus its WeakMap record
@@ -205,7 +216,13 @@
       const valueEl = document.createElement('span');
       valueEl.classList.add('jv-value');
       valueEl.textContent = row.leaf.text;
-      if (row.leaf.truncated) valueEl.classList.add('jv-truncated');
+      if (row.leaf.truncated) {
+        // FR-7: truncated strings carry jv-truncated and expand in place
+        // on click (click again collapses). Non-truncated leaves are
+        // inert — no listener at all.
+        valueEl.classList.add('jv-truncated');
+        valueEl.addEventListener('click', safeHandler('leaf expand failed', () => toggleLeafText(valueEl, row.leaf)));
+      }
       rowEl.appendChild(valueEl);
     }
     // FR-11 hover actions: every row carries Copy value; every row EXCEPT

@@ -68,6 +68,7 @@ Record both reviews (findings + disposition) in the commit/PR body.
 ```
 extension/   manifest.json (MV2-style), content script, UMD core, CSS
 tests/       *.test.js — run with `node --test tests/*.test.js`
+tests/manual/ manual-test fixtures + serve.py (dev server)
 AGENTS.md    this file
 SPECS.md     single source of truth for what we build
 README.md    human-facing docs (setup, manual Safari testing)

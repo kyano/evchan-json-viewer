@@ -19,6 +19,7 @@ collapsible nodes, syntax highlighting, search, and copy actions.
 ```
 extension/     manifest.json, content script, UMD core, CSS
 tests/         *.test.js — unit tests
+tests/helpers/ dom-stub.js — test-only DOM shim
 tests/manual/  manual-test fixtures + serve.py (dev server)
 SPECS.md       single source of truth for what this project builds
 AGENTS.md      operating manual for agents
