@@ -197,8 +197,19 @@ test('[FR-10] extension source contains no HTML-injection or remote-resource API
   for (const api of ['innerHTML', 'outerHTML', 'insertAdjacentHTML', 'document.write', 'DOMParser']) {
     assert.ok(!jsClean.includes(api), `content.js must not contain ${api}`);
   }
-  for (const token of ['url(', '@import', 'content:', 'attr(']) {
-    assert.ok(!cssClean.includes(token), `content.css must not contain ${token}`);
+  // Property names, at-rules, and function names are case-insensitive in
+  // CSS, so the checks are too (whitespace-tolerant for function names).
+  for (const re of [/url\s*\(/i, /@import/i, /attr\s*\(/i]) {
+    assert.ok(!re.test(cssClean), `content.css must not match ${re}`);
+  }
+  // v0.9 (SPECS §5): the dotted indent guides use pseudo-elements — the
+  // only permitted `content` value is the static EMPTY-string literal
+  // (attr()/url() above stay forbidden; any non-empty content string is an
+  // injection surface and fails the scan). (?:;|$) also covers a content
+  // declaration as the block's final declaration, without a trailing
+  // semicolon.
+  for (const m of cssClean.matchAll(/content\s*:\s*([^;]*)(?:;|$)/gi)) {
+    assert.equal(m[1].trim(), '""', `content must be the empty string literal, found: ${m[1].trim()}`);
   }
 });
 

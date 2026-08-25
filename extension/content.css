@@ -18,6 +18,7 @@
   --jv-match: #fff8c5;
   --jv-match-active: #ffe882;
   --jv-border: rgba(128, 128, 128, 0.35);
+  --jv-guide: #d0d7de;
   --jv-error: #cf222e;
   --jv-error-border: rgba(207, 34, 46, 0.45);
   --jv-error-bg: rgba(207, 34, 46, 0.05);
@@ -82,6 +83,7 @@
     --jv-match: #57410a;
     --jv-match-active: #7a5e0e;
     --jv-border: rgba(139, 148, 158, 0.4);
+    --jv-guide: #30363d;
     --jv-error: #f85149;
     --jv-error-border: rgba(248, 81, 73, 0.45);
     --jv-error-bg: rgba(248, 81, 73, 0.08);
@@ -175,10 +177,12 @@
   color: var(--jv-null);
 }
 
-/* One tree row: a horizontal flex line. */
+/* One tree row: a horizontal flex line, vertically center-aligned;
+   position:relative anchors the child row's indent tick (SPECS §5, v0.9). */
 #jv-root .jv-row {
+  position: relative;
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 4px;
   border-radius: 3px;
   color: var(--jv-fg);
@@ -197,9 +201,57 @@
   outline: 1px solid var(--jv-key);
 }
 
-/* 16px indent per level — .jv-children nest one level deep. */
+/* 16px indent per level via padding (not margin) — the dotted guides
+   paint inside the padding strip (SPECS §5, v0.9); .jv-children nest
+   one level deep. */
 #jv-root .jv-children {
-  margin-left: 16px;
+  padding-left: 16px;
+}
+
+/* Dotted indent guides (SPECS §5, v0.9) — file-tree style, pure CSS.
+   The vertical line sits at x = 8 px in the children box — the parent
+   row's caret center — and each node paints its own segment (1 px,
+   left: -8 px) so the line spans the first child's row center to the
+   last child's row center and never extends past it. The type
+   pseudo-classes (:first-of-type / :last-of-type / :only-of-type) match
+   the DIV type, so the button.jv-show-more sibling can never steal a
+   slot. The root row is not inside a .jv-children, so it never gets a
+   tick. */
+#jv-root .jv-children > .jv-node {
+  position: relative;
+}
+
+#jv-root .jv-children > .jv-node::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background-image: repeating-linear-gradient(to bottom, var(--jv-guide) 0 2px, transparent 2px 6px);
+}
+
+#jv-root .jv-children > .jv-node:first-of-type::before {
+  top: 10px; /* row center at the 13px / 1.5 type size */
+}
+
+#jv-root .jv-children > .jv-node:last-of-type::before {
+  bottom: auto;
+  height: 10px; /* ends at the last child's row center */
+}
+
+#jv-root .jv-children > .jv-node:only-of-type::before {
+  display: none;
+}
+
+#jv-root .jv-children > .jv-node > .jv-row::before {
+  content: "";
+  position: absolute;
+  left: -8px;
+  top: 10px;
+  width: 8px;
+  height: 1px;
+  background-image: repeating-linear-gradient(to right, var(--jv-guide) 0 2px, transparent 2px 6px);
 }
 
 /* Buttons: minimal reset + hover affordance. */
@@ -229,11 +281,13 @@
   background: transparent;
 }
 
-/* Toggle caret: a right-pointing triangle drawn directly on the button —
-   a solid box clipped to a triangle (a ::before pseudo would need the
-   CSS content property, which is off-limits for this stylesheet). It
-   rotates 90deg to point down when the node is expanded; the 16x16
-   button stays the full click target either way. */
+/* Toggle caret (SPECS §5, v0.9): a transform-free two-state triangle
+   drawn directly on the button — a solid box clipped to a triangle.
+   Collapsed = the static right-pointing
+   triangle, muted --jv-null; expanded = the static down-pointing triangle
+   (the same triangle rotated 90°), full-ink --jv-fg. State reads from
+   orientation AND color; the no-rotation choice is for Safari render
+   reliability. The 16x16 button stays the full click target either way. */
 #jv-root .jv-toggle {
   flex: 0 0 auto;
   width: 16px;
@@ -242,7 +296,7 @@
   background: var(--jv-null);
   -webkit-clip-path: polygon(35% 20%, 80% 50%, 35% 80%);
   clip-path: polygon(35% 20%, 80% 50%, 35% 80%);
-  transition: transform 120ms ease, background-color 120ms ease;
+  transition: clip-path 120ms ease, background-color 120ms ease;
 }
 
 #jv-root .jv-toggle:hover {
@@ -250,7 +304,9 @@
 }
 
 #jv-root .jv-node[data-collapsed="false"] .jv-toggle {
-  transform: rotate(90deg);
+  -webkit-clip-path: polygon(20% 35%, 50% 80%, 80% 35%);
+  clip-path: polygon(20% 35%, 50% 80%, 80% 35%);
+  background: var(--jv-fg);
 }
 
 /* Syntax colors — anchored on the viewer so host element rules can't win. */

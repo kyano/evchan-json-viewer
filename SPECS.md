@@ -4,10 +4,10 @@
 
 | | |
 |---|---|
-| Version | 0.8 |
+| Version | 0.9 |
 | Date | 2026-08-25 |
-| State | Validated: v0.7 delta owner-validated 2026-08-22 (C6 follow-up C6-03 — option (a), implement); prior state: owner review + R4 dual review (general + security-reviewer); all 32 findings dispositioned (accepted, none rejected) |
-| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). v0.6 (2026-08-22, owner-validated after the first Safari manual test of C5): FR-6 raw view corrected — (a) the raw-state `.jv-body` hiding is CSS-only under `data-state="raw"` (the content script never writes `.jv-body`'s inline display — the JS-side write desynced from the CSS state and blanked the tree view on return to it); (b) the raw state offsets the original body below the toolbar via a captured/restored inline `padding-top` set to the toolbar's measured height (the `pointer-events` pass-through alone still left the fixed toolbar strip occluding the top of the restored document), and `#jv-root` is a top strip (toolbar height only) in `raw` state. v0.7 (2026-08-22, owner-validated — executes C6 follow-up C6-03, option (a)): depth-200 notice defined and spec'd — FR-8 gains the one-time `div.jv-notice` line (between toolbar and tree body, static text, driven by full-tree render plans' `depthCapped` only) and FR-9's count row reads `k of N · depth limited` while a capped search is active; FR-9's 'Navigation vs. budget' bullet reworded to the validated C6 behavior (navigation cycles only among rendered matches and never triggers extra rendering). v0.8 (owner-directed, 2026-08-25): extension icon — `icon.png` (128×128) declared in the §4 manifest (`icons["128"]`) and §4 file list; §8 icon open question updated. No behavior change. |
+| State | Validated: v0.9 delta owner-validated 2026-08-25 (UX: transform-free two-state caret + full file-tree dotted indent guides, both design sections); prior state: owner review + R4 dual review (general + security-reviewer); all 32 findings dispositioned (accepted, none rejected) |
+| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). v0.6 (2026-08-22, owner-validated after the first Safari manual test of C5): FR-6 raw view corrected — (a) the raw-state `.jv-body` hiding is CSS-only under `data-state="raw"` (the content script never writes `.jv-body`'s inline display — the JS-side write desynced from the CSS state and blanked the tree view on return to it); (b) the raw state offsets the original body below the toolbar via a captured/restored inline `padding-top` set to the toolbar's measured height (the `pointer-events` pass-through alone still left the fixed toolbar strip occluding the top of the restored document), and `#jv-root` is a top strip (toolbar height only) in `raw` state. v0.7 (2026-08-22, owner-validated — executes C6 follow-up C6-03, option (a)): depth-200 notice defined and spec'd — FR-8 gains the one-time `div.jv-notice` line (between toolbar and tree body, static text, driven by full-tree render plans' `depthCapped` only) and FR-9's count row reads `k of N · depth limited` while a capped search is active; FR-9's 'Navigation vs. budget' bullet reworded to the validated C6 behavior (navigation cycles only among rendered matches and never triggers extra rendering). v0.8 (owner-directed, 2026-08-25): extension icon — `icon.png` (128×128) declared in the §4 manifest (`icons["128"]`) and §4 file list; §8 icon open question updated. No behavior change. v0.9 (owner-directed, 2026-08-25): UX enhancement — §5 intent-level styling re-specified: transform-free two-state toggle caret (collapsed = static right-pointing polygon, fill `--jv-null`; expanded = static down-pointing polygon, fill `--jv-fg`; no `transform`), rows vertically center-aligned, `.jv-children` indent moved from margin to padding, dotted indent guides (1 px, 2 px/4 px dots; one vertical line per level at x = 8 px spanning first-to-last child row center, one 8 px horizontal tick per child row); new `--jv-guide` token (light/dark). §6 gains manual item 8. CSS-only — no DOM/JS/FR behavior change. |
 
 ## 1. Product
 
@@ -445,9 +445,27 @@ Rules:
 - All extension CSS is scoped under `#jv-root` — nothing leaks into the host
   page; host-page CSS is expected to be fought with scoped, high-specificity
   selectors where needed.
-- Intent-level styling: monospace font; 16 px indent per level; toggle caret
-  rotates when expanded; colors via CSS custom properties
-  `--jv-key/--jv-string/--jv-number/--jv-boolean/--jv-null/--jv-bg/--jv-fg/--jv-match`
+- Intent-level styling: monospace font; 16 px indent per level; rows
+  vertically center-aligned.
+- Toggle caret: a transform-free two-state triangle — state reads from both
+  orientation and color. Collapsed: the static right-pointing polygon
+  `35% 20%, 80% 50%, 35% 80%`, fill `--jv-null`. Expanded: the static
+  down-pointing polygon `20% 35%, 50% 80%, 80% 35%` (the same triangle
+  rotated 90°), fill `--jv-fg`. No `transform` on the caret (Safari
+  render-reliability choice); a 120 ms clip-path + background-color
+  transition is allowed.
+- Dotted indent guides (file-tree style, pure CSS): `.jv-children` indents
+  via `padding-left`, not margin. One 1 px dotted vertical line per nesting
+  level (2 px dash / 4 px gap, `--jv-guide`) at x = 8 px — the parent row's
+  caret center — spanning from the first child's row center to the last
+  child's row center (the line never extends past the last child). One 8 px
+  dotted horizontal tick per child row, from the line to the row start, at
+  the row's vertical center (10 px at the 13 px/1.5 type size); the root row
+  carries no tick. Guides paint outside row boxes (search-highlight
+  backgrounds unaffected) and use static empty `content: ""` pseudo-elements
+  only.
+- Colors via CSS custom properties
+  `--jv-key/--jv-string/--jv-number/--jv-boolean/--jv-null/--jv-bg/--jv-fg/--jv-match/--jv-guide`
   with `prefers-color-scheme: dark` variants (values advisory).
 
 ## 6. Test strategy
@@ -485,6 +503,9 @@ Content-Type (`*+json` needs an explicit header).
 5. Invalid JSON → error card → *View raw* (FR-10/6)
 6. *Copy JSON* / *Copy value* / *Copy path* → correct clipboard (FR-5/11)
 7. Dark and light mode both legible (intent)
+8. Carets + guides: collapsed rows show a right-pointing muted caret,
+   expanded rows a down-pointing full-ink caret; dotted guides per level
+   end at the last child; legible in light and dark (intent)
 
 ## 7. Non-goals (v2)
 
