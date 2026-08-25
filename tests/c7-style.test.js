@@ -265,3 +265,13 @@ test("[§5] key separator content is static (no attr()) (v0.10)", () => {
   const rule = ruleBlock("#jv-root .jv-key::after");
   assert.ok(!rule.includes("attr("), "JSON-derived values may never reach CSS content (§5)");
 });
+
+test("[§5] fixed row height: .jv-row rule sets height: 1.5em (v0.10)", () => {
+  const rule = ruleBlock("#jv-root .jv-row");
+  assert.ok(rule.includes("height: 1.5em"), "every row must be pinned to the line box (19.5px at 13px/1.5)");
+});
+
+test("[§5] hover action buttons fit the row: .jv-actions button rule sets border: 0 (v0.10)", () => {
+  const rule = ruleBlock("#jv-root .jv-actions button");
+  assert.ok(rule.includes("border: 0"), "the base button border would make a hovered row 2px taller, shifting the rows below");
+});

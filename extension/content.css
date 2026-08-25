@@ -178,11 +178,14 @@
 }
 
 /* One tree row: a horizontal flex line, vertically center-aligned;
-   position:relative anchors the child row's indent tick (SPECS §5, v0.9). */
+   position:relative anchors the child row's indent tick (SPECS §5, v0.9).
+   v0.10 — height pinned to the line box (1.5em = 19.5px at 13px/1.5);
+   hover must never grow a row. */
 #jv-root .jv-row {
   position: relative;
   display: flex;
   align-items: center;
+  height: 1.5em;
   gap: 4px;
   border-radius: 3px;
   color: var(--jv-fg);
@@ -362,6 +365,14 @@
 #jv-root .jv-row:hover .jv-actions {
   display: inline-flex;
   gap: 6px;
+}
+
+/* Fixed row height (SPECS §5, v0.10): the base button rule's 1px
+   transparent border would make a hovered row 21.5px tall against the
+   19.5px line box, shifting every row below (the accordion regression).
+   Borderless action buttons fit inside the line box. */
+#jv-root .jv-actions button {
+  border: 0;
 }
 
 /* Error card (FR-10): border/background via the error tokens so both
