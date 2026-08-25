@@ -202,14 +202,19 @@ test('[FR-10] extension source contains no HTML-injection or remote-resource API
   for (const re of [/url\s*\(/i, /@import/i, /attr\s*\(/i]) {
     assert.ok(!re.test(cssClean), `content.css must not match ${re}`);
   }
-  // v0.9 (SPECS §5): the dotted indent guides use pseudo-elements — the
-  // only permitted `content` value is the static EMPTY-string literal
-  // (attr()/url() above stay forbidden; any non-empty content string is an
-  // injection surface and fails the scan). (?:;|$) also covers a content
-  // declaration as the block's final declaration, without a trailing
-  // semicolon.
+  // v0.9/v0.10 (SPECS §5): the only permitted `content` values are the
+  // STATIC literals the spec names — the EMPTY string (the dotted indent
+  // guides' pseudo-elements) and the single COLON (the v0.10 key
+  // separator). attr()/url() above stay forbidden; any other content
+  // value is an injection surface and fails the scan. (?:;|$) also covers
+  // a content declaration as the block's final declaration, without a
+  // trailing semicolon.
   for (const m of cssClean.matchAll(/content\s*:\s*([^;]*)(?:;|$)/gi)) {
-    assert.equal(m[1].trim(), '""', `content must be the empty string literal, found: ${m[1].trim()}`);
+    const value = m[1].trim();
+    assert.ok(
+      value === '""' || value === '":"',
+      `content must be a spec-permitted static literal ("" or ":"), found: ${value}`
+    );
   }
 });
 

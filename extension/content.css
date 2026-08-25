@@ -314,6 +314,15 @@
   color: var(--jv-key);
 }
 
+/* Key separator (SPECS §5, v0.10): a static colon after every non-root key
+   — CSS-only, the .jv-key text stays the raw key; static content, never
+   JSON-derived. The root row's key is display:none, which suppresses the
+   pseudo, so the root shows no separator. */
+#jv-root .jv-key::after {
+  content: ":";
+  color: var(--jv-null);
+}
+
 #jv-root .jv-summary {
   color: var(--jv-null);
 }

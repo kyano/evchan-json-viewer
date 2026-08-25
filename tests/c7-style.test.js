@@ -254,3 +254,14 @@ test("[§5] guide selectors present (node segment, row tick, of-type pseudo-clas
 test("[§5] no bare root-row tick rule (tick selector is child-scoped)", () => {
   assert.doesNotMatch(cssSource, /#jv-root \.jv-row::before/);
 });
+
+test("[§5] key separator: .jv-key::after rule — static content \":\" + muted fill (v0.10)", () => {
+  const rule = ruleBlock("#jv-root .jv-key::after");
+  assert.ok(rule.includes("content: \":\""), "the separator must be a static colon");
+  assert.ok(rule.includes("color: var(--jv-null)"), "the separator must carry the muted fill");
+});
+
+test("[§5] key separator content is static (no attr()) (v0.10)", () => {
+  const rule = ruleBlock("#jv-root .jv-key::after");
+  assert.ok(!rule.includes("attr("), "JSON-derived values may never reach CSS content (§5)");
+});
