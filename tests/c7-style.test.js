@@ -316,9 +316,9 @@ test("[§5] row-click affordance: the cursor rule matches every container row an
     .filter((p) => p !== "");
   assert.ok(parts.length >= 1, "the cursor rule must carry at least one selector part");
   // Default render (SPECS FR-4: rows through depth 3) of the fixture:
-  // root (object, expanded) and a (object, depth 2, expanded) are the
-  // container rows; b (number) and leaf (string) are the leaf rows.
-  loadTree(JSON.stringify({ a: { b: 1 }, leaf: "x" }), (w) => {
+  // root (object), a (object) and arr (array) are the container rows;
+  // b (number), leaf (string) and arr[0] (number) are the leaf rows.
+  loadTree(JSON.stringify({ a: { b: 1 }, leaf: "x", arr: [1] }), (w) => {
     const rows = w.document.querySelectorAll(".jv-row");
     let containerRows = 0;
     let leafRows = 0;

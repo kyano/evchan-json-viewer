@@ -114,6 +114,9 @@ function makeEl(win, tagName) {
     _listeners: {},
   };
   el.classList = makeClassList(el);
+  // Real-DOM alias for the .parent link (PLANS §1.6 — the FR-12 row
+  // handler walks parentNode; the stub mirrors it as a getter).
+  Object.defineProperty(el, 'parentNode', { get: () => el.parent });
   el.setAttribute = (name, value) => { el.attributes[name] = String(value); };
   el.getAttribute = (name) => (name in el.attributes ? el.attributes[name] : null);
   el.hasAttribute = (name) => name in el.attributes;

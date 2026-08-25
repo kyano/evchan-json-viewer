@@ -140,6 +140,21 @@
     return row.type === 'object' || row.type === 'array';
   }
 
+  // FR-12 (R4 security follow-up): true iff `target` is a <button> or
+  // descends from one before reaching `limit` (the row). The TARGET
+  // CHAIN is checked, not the target alone: a hostile host page shares
+  // the DOM and can append a non-button child into one of OUR buttons,
+  // and a click landing on that child must still be owned by the
+  // button, never the row. The walk stops at the row — our element,
+  // never a host one — or the document root, so a foreign target
+  // simply falls through to the toggle. No query, no JSON-derived data.
+  function insideButton(target, limit) {
+    for (let node = target; node !== null && node !== limit; node = node.parentNode) {
+      if (node.tagName === 'BUTTON') return true;
+    }
+    return false;
+  }
+
   function totalChildren(value) {
     return Array.isArray(value) ? value.length : Object.keys(value).length;
   }
@@ -195,14 +210,15 @@
       rowEl.appendChild(toggle);
       // FR-12: the WHOLE container row is the toggle target (caret to
       // count). Buttons inside the row keep their own clicks (the caret's
-      // handler runs; the copy actions do) — a BUTTON target is skipped
-      // here so a caret click never double-toggles (the event bubbles to
-      // this listener in a real browser; the stub simulates it via
-      // dispatch's target). A multi-click (detail > 1) is text
-      // selection, not a toggle.
+      // handler runs; the copy actions do) — a click landing on a button
+      // OR inside one (a host-injected non-button child; R4) is owned by
+      // that button's handler, so it is skipped here and never
+      // double-toggles (the event bubbles to this listener in a real
+      // browser; the stub simulates it via dispatch's target). A
+      // multi-click (detail > 1) is text selection, not a toggle.
       rowEl.addEventListener('click', safeHandler('row toggle failed', (event) => {
         const target = event && event.target;
-        if (target && target.tagName === 'BUTTON') return;
+        if (target && insideButton(target, rowEl)) return;
         if (event.detail > 1) return;
         onToggle(el);
       }));

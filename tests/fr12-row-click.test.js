@@ -30,8 +30,9 @@ const src = fs.readFileSync(path.join(__dirname, '../extension/content.js'), 'ut
 
 // One fixture for every test: default render (depth 3) yields the root
 // object (expanded, key hidden), node 'a' (object, depth 2, EXPANDED),
-// node 'b' (number leaf, depth 3), node 'leaf' (string leaf, depth 2).
-const FIXTURE = JSON.stringify({ a: { b: 1 }, leaf: 'x' });
+// node 'b' (number leaf, depth 3), node 'leaf' (string leaf, depth 2),
+// node 'arr' (array, depth 2, EXPANDED), node arr[0] (number leaf, depth 3).
+const FIXTURE = JSON.stringify({ a: { b: 1 }, leaf: 'x', arr: [1] });
 
 // --- local helpers (PLANS §1.6: one self-contained load per test) ----------
 
@@ -186,5 +187,57 @@ test('[FR-12] clicking the root container row toggles the root: all children col
     rootRow.click();
     assert.equal(collapsed(rootNode), false, 'a second click re-expands the root');
     assert.ok(rootNode.querySelector('.jv-children'), 'the root re-expansion restores its children');
+  });
+});
+
+test('[FR-12] clicking an array container row toggles (the array side of object/array)', () => {
+  load(FIXTURE, (w) => {
+    const arr = nodeOf(w, 'arr');
+    assert.equal(arr.getAttribute('data-type'), 'array', "the 'arr' node must be an array container");
+    assert.equal(collapsed(arr), false, 'arr (depth 2) starts expanded in the default render');
+    rowOf(arr).click();
+    assert.equal(collapsed(arr), true, 'a click on the array row toggles it closed');
+    assert.equal(hasChildren(arr), false, 'the collapse removes the .jv-children');
+    rowOf(arr).click();
+    assert.equal(collapsed(arr), false, 'a second click re-expands the array row');
+    assert.equal(hasChildren(arr), true, 'the re-expansion re-renders the .jv-children');
+  });
+});
+
+test('[FR-12] a click targeting a non-button child injected into the caret button does not double-toggle (R4)', () => {
+  load(FIXTURE, (w) => {
+    const a = nodeOf(w, 'a');
+    const toggleBtn = a.querySelector('.jv-toggle');
+    // A hostile host page shares the DOM and can append a non-button
+    // child into one of OUR buttons; a click landing on that child must
+    // still be owned by the button (R4 security follow-up), never the row.
+    const injected = w.document.createElement('span');
+    toggleBtn.appendChild(injected);
+    rowOf(a).dispatch('click', { target: injected });
+    assert.equal(collapsed(a), false, 'a click inside the caret button must not toggle via the row handler');
+    toggleBtn.click();
+    assert.equal(collapsed(a), true, "the caret button's own click still toggles the node");
+  });
+});
+
+test('[FR-12] a row-click collapse of a match ancestor with an active search: no error, the count survives, navigation continues (FR-9)', () => {
+  load(FIXTURE, (w, fake) => {
+    // '1' matches the two number leaves (b and arr[0]); document order
+    // puts b first, so the search starts '1 of 2' on b's row.
+    const searchEl = w.document.querySelector('.jv-search');
+    searchEl.value = '1';
+    searchEl.dispatch('input');
+    w.flushTimers(); // the 200 ms debounce settles into exactly one run
+    const countEl = w.document.querySelector('.jv-search-count');
+    assert.equal(countEl.textContent, '1 of 2', 'the search matches b and arr[0]; the first is active');
+    // Row-click collapse b's ANCESTOR (node 'a') — the match row detaches.
+    const a = nodeOf(w, 'a');
+    rowOf(a).click();
+    assert.equal(collapsed(a), true, 'the row click collapses node a');
+    assert.ok(!fake.calls.some((c) => c[0] === 'error'), 'the collapse must not log a console.error (graceful FR-9 degradation)');
+    assert.equal(countEl.textContent, '1 of 2', 'the search count survives the collapse (FR-12: state survives)');
+    // Navigation proceeds to the next RENDERED match (arr[0] is untouched).
+    w.document.querySelector('.jv-search-next').click();
+    assert.equal(countEl.textContent, '2 of 2', 'the next rendered match (arr[0]) becomes active');
   });
 });

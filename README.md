@@ -48,7 +48,7 @@ The manual fixtures live in `tests/manual/`:
 
 | Fixture | Used for |
 |---|---|
-| `object.json` | item 1 — the `application/json` object page |
+| `object.json` | item 1 — the `application/json` object page (also the fixture for items 8–10) |
 | `hal.json` | item 2 — the `*+json` page (served as `application/hal+json`) |
 | `array-100k.json` | item 3 — the 100k-item array |
 | `wide-nested.json` | item 3 — nested-wide tree, >200 levels deep |
@@ -84,6 +84,20 @@ checklist (SPECS.md §6):
 6. **Copy** — *Copy JSON* / *Copy value* / *Copy path* → correct clipboard
    (FR-5/11).
 7. **Appearance** — dark and light mode both legible (intent).
+8. **Caret and guides** — collapsed rows show a right-pointing muted
+   caret, expanded rows a down-pointing full-ink caret; the dotted guides
+   per level end at the last child; legible in light and dark (intent).
+9. **Row display** — every non-root row reads `key: value` (static muted
+   colon; array indices included, e.g. `0: 10`); sweeping the cursor down
+   the tree changes no row's height (no shift on hover); legible in light
+   and dark (intent).
+10. **Row click** — clicking the key, summary, or the empty part of a
+    container row (caret to count) collapses/expands it, including the
+    root row; a hovered *Copy value*/*Copy path* click copies and does
+    not toggle; double-clicking a key selects the word — the first click
+    of the pair still toggles (the multi-click guard suppresses only the
+    second click); leaf rows are inert; `cursor: pointer` on container
+    rows only (FR-12).
 
 ## Source of truth
 
