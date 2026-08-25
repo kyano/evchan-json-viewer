@@ -303,7 +303,7 @@
   background: var(--jv-fg);
 }
 
-#jv-root .jv-node[data-collapsed="false"] .jv-toggle {
+#jv-root .jv-node[data-collapsed="false"] > .jv-row > .jv-toggle {
   -webkit-clip-path: polygon(20% 35%, 50% 80%, 80% 35%);
   clip-path: polygon(20% 35%, 50% 80%, 80% 35%);
   background: var(--jv-fg);
