@@ -1,7 +1,7 @@
 // EVChan JSON Viewer — content script (C6: activation gate, tree rendering,
 // toolbar + view toggle, error card, search UI, per-node + Copy JSON
 // actions). FR-1, FR-2, FR-4, FR-5, FR-6, FR-7, FR-8 (DOM side), FR-9,
-// FR-10, FR-11, SPECS §5.
+// FR-10, FR-11, FR-12, SPECS §5.
 //
 // Plain script (no modules/require), loaded AFTER json-view-core.js, which
 // attaches window.JSONView (manifest js order). A single IIFE holds
@@ -193,6 +193,19 @@
       toggle.classList.add('jv-toggle');
       toggle.addEventListener('click', safeHandler('toggle failed', () => onToggle(el)));
       rowEl.appendChild(toggle);
+      // FR-12: the WHOLE container row is the toggle target (caret to
+      // count). Buttons inside the row keep their own clicks (the caret's
+      // handler runs; the copy actions do) — a BUTTON target is skipped
+      // here so a caret click never double-toggles (the event bubbles to
+      // this listener in a real browser; the stub simulates it via
+      // dispatch's target). A multi-click (detail > 1) is text
+      // selection, not a toggle.
+      rowEl.addEventListener('click', safeHandler('row toggle failed', (event) => {
+        const target = event && event.target;
+        if (target && target.tagName === 'BUTTON') return;
+        if (event.detail > 1) return;
+        onToggle(el);
+      }));
     }
     // Every row carries a .jv-key element; at the root row (key null) it is
     // hidden, not absent (SPECS §5: "span.jv-key — hidden at the root").

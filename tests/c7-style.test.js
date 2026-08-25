@@ -293,3 +293,52 @@ test("[§5] hover action buttons fit the row: .jv-actions button rule sets borde
     "the action buttons must be exactly `border: 0` (a fractional border would overflow the pinned row)"
   );
 });
+
+test("[§5] row-click affordance: the cursor rule matches every container row and no leaf row (FR-12)", () => {
+  // The cursor rule's selector, extracted by ANCHOR: `.jv-node[data-type=
+  // "object"] > .jv-row` is unique to that rule in the sheet. Unlike
+  // expandedCaretSelector (whose anchor sits INSIDE the rule block), this
+  // anchor sits in the SELECTOR — before the rule's "{" — so the opening
+  // brace is found FORWARD (indexOf), and the selector is the trimmed text
+  // between the previous rule's "}" and that "{".
+  const noComments = cssSource.replace(/\/\*[\s\S]*?\*\//g, "");
+  const idx = noComments.indexOf('.jv-node[data-type="object"] > .jv-row');
+  assert.ok(idx !== -1, "the container-row cursor rule must exist (FR-12)");
+  const open = noComments.indexOf("{", idx);
+  assert.ok(open !== -1, "the anchor must sit before its rule's opening brace");
+  const prevClose = noComments.lastIndexOf("}", open);
+  assert.ok(prevClose !== -1, "a rule must close before the cursor rule");
+  const parts = noComments
+    .slice(prevClose + 1, open)
+    .trim()
+    .split(",")
+    .map((p) => p.trim())
+    .filter((p) => p !== "");
+  assert.ok(parts.length >= 1, "the cursor rule must carry at least one selector part");
+  // Default render (SPECS FR-4: rows through depth 3) of the fixture:
+  // root (object, expanded) and a (object, depth 2, expanded) are the
+  // container rows; b (number) and leaf (string) are the leaf rows.
+  loadTree(JSON.stringify({ a: { b: 1 }, leaf: "x" }), (w) => {
+    const rows = w.document.querySelectorAll(".jv-row");
+    let containerRows = 0;
+    let leafRows = 0;
+    for (const row of rows) {
+      const node = row.parent;
+      assert.ok(node && node.classList.contains("jv-node"), "every .jv-row must sit inside its owning .jv-node");
+      const isContainer = node.getAttribute("data-type") === "object" || node.getAttribute("data-type") === "array";
+      if (isContainer) containerRows += 1;
+      else leafRows += 1;
+      const matched = parts.some((p) => match(row, p));
+      assert.equal(
+        matched,
+        isContainer,
+        `row ${JSON.stringify(node.getAttribute("data-path"))} (data-type ${node.getAttribute("data-type")}): ` +
+          `cursor-rule match ${matched} must equal container-ness ${isContainer}`
+      );
+    }
+    // Anti-vacuity: with only container rows (or only leaf rows) ANY
+    // selector shape could pass; the fixture must exercise both sides.
+    assert.ok(containerRows >= 1, "at least one container row must be examined");
+    assert.ok(leafRows >= 1, "at least one leaf row must be examined");
+  });
+});

@@ -192,6 +192,13 @@
   white-space: nowrap;
 }
 
+/* Row-click affordance (SPECS §5, FR-12): container rows are clickable
+   end-to-end (caret to count); leaf rows keep the default cursor. */
+#jv-root .jv-node[data-type="object"] > .jv-row,
+#jv-root .jv-node[data-type="array"] > .jv-row {
+  cursor: pointer;
+}
+
 /* Search highlights (FR-9 — the DOM wiring lands in C6; the styles are
    ready now). The active rule comes last so it wins the tie over
    .jv-match when both classes sit on one row. */
