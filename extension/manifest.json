@@ -3,6 +3,9 @@
   "name": "EVChan JSON Viewer",
   "version": "0.1.0",
   "description": "Renders JSON pages as an interactive, collapsible, searchable tree.",
+  "icons": {
+    "128": "icon.png"
+  },
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],

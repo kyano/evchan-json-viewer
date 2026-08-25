@@ -4,10 +4,10 @@
 
 | | |
 |---|---|
-| Version | 0.7 |
-| Date | 2026-08-22 |
+| Version | 0.8 |
+| Date | 2026-08-25 |
 | State | Validated: v0.7 delta owner-validated 2026-08-22 (C6 follow-up C6-03 — option (a), implement); prior state: owner review + R4 dual review (general + security-reviewer); all 32 findings dispositioned (accepted, none rejected) |
-| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). v0.6 (2026-08-22, owner-validated after the first Safari manual test of C5): FR-6 raw view corrected — (a) the raw-state `.jv-body` hiding is CSS-only under `data-state="raw"` (the content script never writes `.jv-body`'s inline display — the JS-side write desynced from the CSS state and blanked the tree view on return to it); (b) the raw state offsets the original body below the toolbar via a captured/restored inline `padding-top` set to the toolbar's measured height (the `pointer-events` pass-through alone still left the fixed toolbar strip occluding the top of the restored document), and `#jv-root` is a top strip (toolbar height only) in `raw` state. v0.7 (2026-08-22, owner-validated — executes C6 follow-up C6-03, option (a)): depth-200 notice defined and spec'd — FR-8 gains the one-time `div.jv-notice` line (between toolbar and tree body, static text, driven by full-tree render plans' `depthCapped` only) and FR-9's count row reads `k of N · depth limited` while a capped search is active; FR-9's 'Navigation vs. budget' bullet reworded to the validated C6 behavior (navigation cycles only among rendered matches and never triggers extra rendering). |
+| Changes | Per AGENTS.md R2: propose → owner validates → land here → implement. History lives in git. v0.3 (owner-directed, 2026-08-22): §6 runner documented as `node --test tests/*.test.js` — Node v26.7.0 rejects the bare-directory form; no behavior change. v0.4: `planRender` added to the §3 core API (FR-8 render model); FR-5 depth rule corrected (depth-N nodes present but collapsed); `.jv-error-title` added to the §5 error card. v0.5 (2026-08-22): `planRender` gains an effective depth 200 cap with a non-enumerable `depthCapped` truncation indicator (R4 security review of C3 — bounds worst-case work and memory of deeply nested untrusted input). v0.6 (2026-08-22, owner-validated after the first Safari manual test of C5): FR-6 raw view corrected — (a) the raw-state `.jv-body` hiding is CSS-only under `data-state="raw"` (the content script never writes `.jv-body`'s inline display — the JS-side write desynced from the CSS state and blanked the tree view on return to it); (b) the raw state offsets the original body below the toolbar via a captured/restored inline `padding-top` set to the toolbar's measured height (the `pointer-events` pass-through alone still left the fixed toolbar strip occluding the top of the restored document), and `#jv-root` is a top strip (toolbar height only) in `raw` state. v0.7 (2026-08-22, owner-validated — executes C6 follow-up C6-03, option (a)): depth-200 notice defined and spec'd — FR-8 gains the one-time `div.jv-notice` line (between toolbar and tree body, static text, driven by full-tree render plans' `depthCapped` only) and FR-9's count row reads `k of N · depth limited` while a capped search is active; FR-9's 'Navigation vs. budget' bullet reworded to the validated C6 behavior (navigation cycles only among rendered matches and never triggers extra rendering). v0.8 (owner-directed, 2026-08-25): extension icon — `icon.png` (128×128) declared in the §4 manifest (`icons["128"]`) and §4 file list; §8 icon open question updated. No behavior change. |
 
 ## 1. Product
 
@@ -365,6 +365,9 @@ JSONView.planRender(value, state) → { rows: Row[], exhausted: boolean }
   "name": "EVChan JSON Viewer",
   "version": "0.1.0",
   "description": "Renders JSON pages as an interactive, collapsible, searchable tree.",
+  "icons": {
+    "128": "icon.png"
+  },
   "content_scripts": [
     {
       "matches": ["http://*/*", "https://*/*"],
@@ -379,7 +382,8 @@ JSONView.planRender(value, state) → { rows: Row[], exhausted: boolean }
 
 - No `permissions`, no `background`, no host permissions. `all_frames:
   false` — top frame only in v1.
-- Files: `manifest.json`, `json-view-core.js`, `content.js`, `content.css`.
+- Files: `manifest.json`, `json-view-core.js`, `content.js`, `content.css`,
+  `icon.png` (128×128 PNG, declared as `icons["128"]`).
   `js` order matters: core first.
 - Dev load: Safari → Settings → Advanced → enable "Allow unsigned
   extensions" → Settings → Extensions → load the `extension/` folder.
@@ -450,7 +454,9 @@ Rules:
 
 **Unit** — `tests/*.test.js`, run with `node --test tests/*.test.js`
 (shell-expanded file list — Node v26.7.0 rejects the bare-directory form,
-see §0); test titles start with `[FR-n]`. Core is imported through its UMD footer. Coverage floor:
+see §0); test titles start with `[FR-n]` — tests of non-FR spec
+sections use `[§n]` (e.g. the §4 manifest checks). Core is imported
+through its UMD footer. Coverage floor:
 
 - every §3 function: happy path + edge cases from its FR
 - FR-1: the full accepts table
@@ -494,4 +500,5 @@ Content-Type (`*+json` needs an explicit header).
 
 ## 8. Open questions
 
-- **Icon:** not designed yet; decide before any distribution.
+- **Icon:** `icon.png` (128×128) added, declared in `icons["128"]`. Smaller
+  sizes (16/32/48) and Store-compliant artwork remain open for v2.
