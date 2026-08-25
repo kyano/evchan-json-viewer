@@ -266,12 +266,30 @@ test("[§5] key separator content is static (no attr()) (v0.10)", () => {
   assert.ok(!rule.includes("attr("), "JSON-derived values may never reach CSS content (§5)");
 });
 
+// The declarations of a rule block, as trimmed `prop: value` strings —
+// exact-declaration asserts (R4 review of v0.10): a substring check would
+// also pass `min-height: 1.5em` or `border: 0.5px`, re-allowing exactly
+// the hover growth the pins exist to forbid.
+function declarationsOf(rule) {
+  return rule
+    .slice(rule.indexOf("{") + 1, rule.lastIndexOf("}"))
+    .split(";")
+    .map((d) => d.trim())
+    .filter((d) => d !== "");
+}
+
 test("[§5] fixed row height: .jv-row rule sets height: 1.5em (v0.10)", () => {
-  const rule = ruleBlock("#jv-root .jv-row");
-  assert.ok(rule.includes("height: 1.5em"), "every row must be pinned to the line box (19.5px at 13px/1.5)");
+  const declarations = declarationsOf(ruleBlock("#jv-root .jv-row"));
+  assert.ok(
+    declarations.includes("height: 1.5em"),
+    "the row must be pinned with an exact `height: 1.5em` declaration (min-height would re-allow hover growth)"
+  );
 });
 
 test("[§5] hover action buttons fit the row: .jv-actions button rule sets border: 0 (v0.10)", () => {
-  const rule = ruleBlock("#jv-root .jv-actions button");
-  assert.ok(rule.includes("border: 0"), "the base button border would make a hovered row 2px taller, shifting the rows below");
+  const declarations = declarationsOf(ruleBlock("#jv-root .jv-actions button"));
+  assert.ok(
+    declarations.includes("border: 0"),
+    "the action buttons must be exactly `border: 0` (a fractional border would overflow the pinned row)"
+  );
 });

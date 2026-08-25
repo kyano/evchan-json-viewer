@@ -231,6 +231,10 @@ test('[FR-4] every content.css selector is scoped under #jv-root (source scan)',
   }
   assert.ok(selectors.length > 0, 'the scan must have found at least one selector');
   for (const sel of selectors) {
-    assert.ok(sel.includes('#jv-root'), `every selector must be scoped under #jv-root: ${sel}`);
+    // PREFIX, not substring (R4 security review of v0.10): a
+    // `body:has(#jv-root)` selector would pass a substring check while
+    // still styling host-page elements. Every selector in the sheet
+    // already starts with #jv-root, so this is strictly tighter.
+    assert.ok(sel.startsWith('#jv-root'), `every selector must be scoped under #jv-root: ${sel}`);
   }
 });
